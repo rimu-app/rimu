@@ -156,6 +156,9 @@ struct FittedMessageBody: View {
     let drawsCard: Bool
     /// Receives the link under the pointer or keyboard focus (`nil` for none).
     var onLinkHover: (@MainActor (String?) -> Void)?
+    /// Receives the places of the folded quotes that are open, each time one
+    /// is opened or closed; `nil` while they are as the document has them.
+    var onOpenQuotes: (@MainActor ([Int]?) -> Void)?
     /// The find bar the body's words are found from, if any.
     let find: FindInMessageModel?
     /// Receives the body's height: the one known from an earlier visit when
@@ -176,12 +179,14 @@ struct FittedMessageBody: View {
     ///   - treatment: How the body is shown.
     ///   - drawsCard: Whether this view draws that card itself.
     ///   - onLinkHover: Receives the hovered or focused link's address.
+    ///   - onOpenQuotes: Receives which folded quotes are open.
     ///   - find: The find bar the body's words are found from, if any.
     ///   - onHeight: Receives the body's height once known.
     init(
         document: String, messageID: UInt64, loader: @escaping CIDSchemeHandler.Loader,
         treatment: BodyTreatment = .asIs, drawsCard: Bool = true, onLinkHover: (@MainActor (String?) -> Void)? = nil,
-        find: FindInMessageModel? = nil, onHeight: (@MainActor (CGFloat) -> Void)? = nil
+        onOpenQuotes: (@MainActor ([Int]?) -> Void)? = nil, find: FindInMessageModel? = nil,
+        onHeight: (@MainActor (CGFloat) -> Void)? = nil
     ) {
         self.document = document
         self.messageID = messageID
@@ -189,6 +194,7 @@ struct FittedMessageBody: View {
         self.treatment = treatment
         self.drawsCard = drawsCard
         self.onLinkHover = onLinkHover
+        self.onOpenQuotes = onOpenQuotes
         self.find = find
         self.onHeight = onHeight
         let cached: CGFloat? = BodyHeightCache.shared.height(
@@ -246,6 +252,7 @@ struct FittedMessageBody: View {
                 lightScheme: onPaper,
                 darkenedPane: darkenedPane,
                 onLinkHover: onLinkHover,
+                onOpenQuotes: onOpenQuotes,
                 find: find
             )
             .frame(maxWidth: .infinity)

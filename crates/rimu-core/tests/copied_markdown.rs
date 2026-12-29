@@ -1,7 +1,7 @@
 //! Copying mail as Markdown: what stands above each message, what is left
 //! out, and what is said of mail that did not open. All mail is made up.
 
-use rimu_core::{CopiedMarkdown, CopiedMessage, CopyScope, Core, CoreError};
+use rimu_core::{CopiedMarkdown, CopiedMessage, CopyScope, Core, CoreError, Layout, OpenQuotes, ShownMessage};
 use rimu_model::DocId;
 use rimu_store::{Flags, Location, MailboxId, MailboxRole};
 
@@ -41,7 +41,12 @@ impl Mail {
         let location = Location { mailbox: self.inbox, uid: self.next_uid, flags: Flags::default(), modseq: None };
         self.next_uid += 1;
         let doc_id = self.core.ingest(&location, raw).unwrap().doc_id;
-        CopiedMessage { doc_id, date: "5 March 2026, 09:07".to_string(), translated_from: None }
+        CopiedMessage {
+            doc_id,
+            date: "5 March 2026, 09:07".to_string(),
+            translated_from: None,
+            shown: ShownMessage::default(),
+        }
     }
 
     /// Copies without a translator.
@@ -136,13 +141,69 @@ fn a_conversation_has_every_message_under_its_own_heading() {
 }
 
 #[test]
-fn what_one_message_quotes_is_looked_for_in_the_whole_conversation() {
+fn one_message_is_copied_without_what_is_folded() {
+    let mut mail = Mail::new();
+    let mut messages = thread(&mut mail);
+    let answer = CopyScope::Message(messages[1].doc_id);
+    for conversation in [&messages[..], &messages[1..2]] {
+        let markdown = mail.copy(conversation, answer.clone()).markdown;
+        assert!(markdown.ends_with("\n\nYes, we do.\n"), "{markdown}");
+    }
+    for open in [OpenQuotes::Levels(1), OpenQuotes::These(vec![0])] {
+        messages[1].shown.open = open;
+        let markdown = mail.copy(&messages, answer.clone()).markdown;
+        assert!(
+            markdown.ends_with("On 4 March 2026 Anna wrote:\n\n> Stand\n>\n> Do we take the corner stand?\n"),
+            "{markdown}"
+        );
+    }
+}
+
+#[test]
+fn a_conversation_keeps_a_folded_message_it_does_not_have() {
     let mut mail = Mail::new();
     let messages = thread(&mut mail);
-    let answer = CopyScope::Message(messages[1].doc_id);
-    assert!(mail.copy(&messages, answer.clone()).markdown.ends_with("\n\nYes, we do.\n"));
-    let alone = mail.copy(&messages[1..2], answer).markdown;
-    assert!(alone.ends_with("On 4 March 2026 Anna wrote:\n\n> Stand\n>\n> Do we take the corner stand?\n"), "{alone}");
+    let copied = mail.copy(&messages[1..], conversation("Stand")).markdown;
+    assert_eq!(copied.matches("> Do we take the corner stand?").count(), 1, "{copied}");
+    assert_eq!(copied.matches("Yes, we do.").count(), 1, "{copied}");
+}
+
+/// A picture counts as text below a quote only while it is blocked, and a
+/// label is no label while the search marks a part of it.
+#[test]
+fn a_message_is_folded_as_it_is_shown() {
+    let mut mail = Mail::new();
+    let picture = "<img src=\"https://cdn.example/plan.png\" width=\"400\" height=\"300\">";
+    let quote = "<div><p><b>From:</b> Mira<br><b>Sent:</b> Monday<br><b>Subject:</b> Stand</p><p>Nine.</p></div>";
+    let cited = "<blockquote type=\"cite\"><div>On Monday Mira wrote:</div><div>Nine.</div></blockquote>";
+    let headers = "From: a@fair.example\r\nSubject: Re: Stand";
+    let shown = |mail: &Mail, message: &CopiedMessage| {
+        let copied = mail.copy(std::slice::from_ref(message), CopyScope::Message(message.doc_id)).markdown;
+        let rendered = mail
+            .core
+            .render_message_laid_out(
+                message.doc_id,
+                message.shown.load_once,
+                &message.shown.terms,
+                message.shown.layout,
+            )
+            .unwrap();
+        assert_eq!(copied.contains("Nine."), !rendered.document.contains("data-rimu-level=\"1\">"), "{copied}");
+        copied.contains("Nine.")
+    };
+    let mut with_picture =
+        mail.add(&html(&format!("Message-ID: <p@x>\r\n{headers}"), &format!("<div>Fine.</div>{cited}{picture}")));
+    assert!(shown(&mail, &with_picture));
+    with_picture.shown.load_once = true;
+    assert!(!shown(&mail, &with_picture));
+
+    let mut searched = mail.add(&html(&format!("Message-ID: <s@x>\r\n{headers}"), &format!("<div>Fine.</div>{quote}")));
+    for layout in [Layout::AsSent, Layout::Simplified] {
+        for terms in [vec![], vec!["from".to_string()]] {
+            searched.shown = ShownMessage { layout, terms: terms.clone(), ..ShownMessage::default() };
+            assert_eq!(shown(&mail, &searched), !terms.is_empty());
+        }
+    }
 }
 
 #[test]

@@ -21,6 +21,8 @@ struct OpenTarget {
     let hasConversation: Bool
     /// The translations messages are shown in, by message; none for one shown as it was written.
     let translations: [UInt64: MarkdownTranslation]
+    /// How `messages` and `message` are shown, by message.
+    let views: [UInt64: MarkdownView]
     /// The messages whose remote images are loaded on screen.
     let remoteAllowed: Set<UInt64>
     /// The attachments of `message`, as far as they are loaded.
@@ -79,11 +81,14 @@ extension AppModel {
         let translations: [(UInt64, MarkdownTranslation)] = messages.compactMap { message in
             message.shownTranslation.map { (message.id, $0) }
         }
+        let ids: Set<UInt64> = Set(messages.map(\.id)).union([message.id])
+        let views: [(UInt64, MarkdownView)] = ids.map { ($0, shown.markdownView(of: $0)) }
         return OpenTarget(
             row: row, subject: (messages.isEmpty ? nil : subjectInPlaceOfRow(in: shown)) ?? row.subject,
             messages: messages.map(\.message), message: message, hasMessage: hasMessage,
             hasConversation: messages.isEmpty ? row.threadCount <= 1 : shown.newestMessageID != nil,
             translations: Dictionary(translations, uniquingKeysWith: { first, _ in first }),
+            views: Dictionary(views, uniquingKeysWith: { first, _ in first }),
             remoteAllowed: shown.remoteAllowed,
             attachments: shown.state.messages.first { $0.id == message.id }?.details?.attachments ?? [])
     }

@@ -31,6 +31,16 @@ public enum ShownQuotes: Int, CaseIterable, Sendable {
         }
     }
 
+    /// How many levels start shown, as the core counts them.
+    var levels: UInt32 {
+        switch self {
+        case .none, .one, .two:
+            return UInt32(rawValue)
+        case .all:
+            return .max
+        }
+    }
+
     /// Whether a quoted message of a level starts shown.
     ///
     /// - Parameter level: The level, from 1.
@@ -67,6 +77,16 @@ public enum QuoteFolding {
     /// The same for a quote that starts open
     /// (the start of `rimu_render::QUOTE_OPEN_SUFFIX_SHOWN`).
     static let shownSuffix: String = "\" open><summary class=\"rimu-quote-toggle\" title=\"Hide Quoted Text\">"
+
+    /// The quotes that start open in a document.
+    ///
+    /// - Parameter document: A document from `renderMessage`, also after `showing`.
+    /// - Returns: Their places among all folded quotes, in document order from 0.
+    static func openQuotes(in document: String) -> [Int] {
+        document.components(separatedBy: openPrefix).dropFirst().enumerated().compactMap { place, rest in
+            rest.drop { $0.isASCII && $0.isNumber }.hasPrefix(shownSuffix) ? place : nil
+        }
+    }
 
     /// A document with the quotes of the chosen levels opened.
     ///

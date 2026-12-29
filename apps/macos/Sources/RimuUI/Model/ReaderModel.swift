@@ -212,6 +212,9 @@ public final class ReaderModel {
     public private(set) var foldedIDs: [UInt64] = []
     /// Messages the user loaded remote content for once ("Load once"), this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
+    /// The places of the open quotes in the bodies on screen where one was
+    /// opened or closed, by message; the others are as their documents have them.
+    @ObservationIgnored var openQuotes: [UInt64: [Int]] = [:]
     /// Messages shown translated ("Translate"), this session only.
     public private(set) var translatedIDs: Set<UInt64> = []
     /// Messages the user wants as they were written ("Show original"), or
@@ -297,13 +300,13 @@ public final class ReaderModel {
     /// The mail core.
     @ObservationIgnored private let service: MailService
     /// How many levels of quoted messages a mail shows when it is opened.
-    @ObservationIgnored private let shownQuotes: @MainActor () -> ShownQuotes
+    @ObservationIgnored let shownQuotes: @MainActor () -> ShownQuotes
     /// The language mail is translated into; `nil` when this build cannot translate.
     @ObservationIgnored private let translationTarget: @MainActor () -> String?
     /// The languages whose mail opens translated (the Translation preference).
     @ObservationIgnored private let alwaysTranslated: @MainActor () -> [String]
     /// Whether a message is shown simplified (`SimplifiedChoices`).
-    @ObservationIgnored private let simplifies: @MainActor (UInt64) -> Bool
+    @ObservationIgnored let simplifies: @MainActor (UInt64) -> Bool
 
     /// Create a model.
     ///

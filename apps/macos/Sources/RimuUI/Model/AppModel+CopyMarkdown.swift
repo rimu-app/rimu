@@ -87,26 +87,28 @@ extension AppModel {
         }
     }
 
-    /// The messages the core is told about: all of the conversation, also
-    /// for one message, which may quote the others.
+    /// The messages the core is told about, with how each is shown: what is
+    /// folded on screen is not copied.
     ///
     /// - Parameters:
     ///   - open: What was open.
     ///   - scope: What the core is asked to copy.
-    /// - Returns: The messages, oldest first; the one to copy alone when it
-    ///   is not among those shown.
+    /// - Returns: The messages, oldest first.
     private static func markdownMessages(of open: OpenTarget, for scope: MarkdownScope) -> [MarkdownMessage] {
-        let shown: [MessageRow]
+        let copied: [MessageRow]
         switch scope {
         case .conversation:
-            shown = open.messages
-        case .message(let id):
-            shown = open.messages.contains { $0.id == id } ? open.messages : [open.message]
+            copied = open.messages
+        case .message:
+            copied = [open.message]
         }
-        return shown.map { message in
-            MarkdownMessage(
-                messageId: message.id, date: MarkdownCopyText.date(message.date),
-                translation: open.translations[message.id])
+        return copied.compactMap { message in
+            open.views[message.id].map { view in
+                MarkdownMessage(
+                    messageId: message.id, date: MarkdownCopyText.date(message.date),
+                    translation: open.translations[message.id], layout: view.layout, allowRemote: view.allowRemote,
+                    terms: view.terms, quotes: view.quotes)
+            }
         }
     }
 

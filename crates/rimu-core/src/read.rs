@@ -95,6 +95,27 @@ pub enum RemoteState {
     AlwaysForSender,
 }
 
+impl RemoteState {
+    /// What the renderer does with remote content in this state.
+    pub(crate) fn content(self) -> RemoteContent {
+        match self {
+            RemoteState::Blocked => RemoteContent::Block,
+            RemoteState::LoadedOnce | RemoteState::AlwaysForSender => RemoteContent::Allow,
+        }
+    }
+}
+
+/// Whether a message is shown with its remote content, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RemoteShown {
+    /// The sender's rule.
+    pub(crate) rule: SenderRule,
+    /// How far the message may go.
+    pub(crate) limit: RemoteLimit,
+    /// The answer.
+    pub(crate) state: RemoteState,
+}
+
 /// Whether "Always for this sender" can apply to a message.
 ///
 /// The `From` header is not proof: an "always" rule loads remote content
@@ -445,27 +466,9 @@ impl Core {
         let quotes = Quotes::Fold { is_forward };
         match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
-                let SenderRule { sender, trust: sender_trust, always } = self.sender_rule(doc_id, &raw)?;
-                // Decrypted mail loads nothing by a sender's rule, and
-                // nothing at all when its encryption has no integrity
-                // check (see `encrypted_mail`).
-                let limit = self.remote_limit(doc_id)?;
-                let (always, load_once) = match limit {
-                    RemoteLimit::None => (always, load_once),
-                    RemoteLimit::OnRequest => (false, load_once),
-                    RemoteLimit::Never => (false, false),
-                };
-                let remote = if always {
-                    RemoteState::AlwaysForSender
-                } else if load_once {
-                    RemoteState::LoadedOnce
-                } else {
-                    RemoteState::Blocked
-                };
-                let remote_content = match remote {
-                    RemoteState::Blocked => RemoteContent::Block,
-                    RemoteState::LoadedOnce | RemoteState::AlwaysForSender => RemoteContent::Allow,
-                };
+                let RemoteShown { rule: SenderRule { sender, trust: sender_trust, always: _ }, limit, state: remote } =
+                    self.remote_shown(doc_id, &raw, load_once)?;
+                let remote_content = remote.content();
                 let (trackers, _) = self.tracker_lists().current();
                 let policy = ContentPolicy { remote_content, trackers: &trackers, quotes, layout };
                 let rendered = render_html_translated(&html, &policy, matches, translate);
@@ -519,6 +522,30 @@ impl Core {
                 simplified: false,
             }),
         }
+    }
+
+    /// Whether a message is shown with its remote content.
+    ///
+    /// Inputs: the message, its readable bytes, and whether the reader asked
+    /// for the content. Returns the answer and what it follows from.
+    pub(crate) fn remote_shown(&self, doc_id: DocId, raw: &[u8], load_once: bool) -> Result<RemoteShown> {
+        let rule = self.sender_rule(doc_id, raw)?;
+        // Decrypted mail loads nothing by a sender's rule, and nothing at
+        // all when its encryption has no integrity check (see `encrypted_mail`).
+        let limit = self.remote_limit(doc_id)?;
+        let (always, load_once) = match limit {
+            RemoteLimit::None => (rule.always, load_once),
+            RemoteLimit::OnRequest => (false, load_once),
+            RemoteLimit::Never => (false, false),
+        };
+        let state = if always {
+            RemoteState::AlwaysForSender
+        } else if load_once {
+            RemoteState::LoadedOnce
+        } else {
+            RemoteState::Blocked
+        };
+        Ok(RemoteShown { rule, limit, state })
     }
 
     /// Always load remote content from a sender, or stop doing so.

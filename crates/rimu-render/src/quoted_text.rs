@@ -1,10 +1,10 @@
 //! Whether a quoted message is one the conversation has.
 //!
-//! Copying a conversation leaves out the earlier messages each mail quotes.
-//! That must not lose a word: a quote is left out only when every line of it
-//! is found, in order, in one other message. A line that is not (an answer
-//! written between the quoted lines, a message nobody else has) keeps the
-//! whole quote.
+//! A conversation is copied without the messages its mails quote, unless one
+//! is nowhere else in it. That must not lose a word: a quote counts as a
+//! message of the conversation only when every line of it is found, in order,
+//! in one of them. A line that is not (an answer written into the quoted
+//! text, a warning a mail server added) makes the whole quote another one.
 //!
 //! The same text differs from mail to mail in its line breaks, quote marks,
 //! and punctuation, so words are compared: runs of letters and digits in lower

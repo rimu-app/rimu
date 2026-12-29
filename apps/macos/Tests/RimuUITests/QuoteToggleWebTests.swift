@@ -28,6 +28,8 @@ final class QuoteToggleWebTests: XCTestCase {
         let width: CGFloat = 600
         /// The heights reported so far (collapses left out).
         var heights: [CGFloat] = []
+        /// What was told about the open quotes, report by report.
+        var openQuotes: [[Int]?] = []
         /// How often the view was collapsed for measuring.
         var collapses: Int = 0
         /// Fulfilled by the next reported height.
@@ -50,6 +52,7 @@ final class QuoteToggleWebTests: XCTestCase {
             webView.navigationDelegate = coordinator.navigationGuard
             coordinator.attach(webView)
             coordinator.quoteToggle = handler
+            coordinator.onOpenQuotes = { [weak self] open in self?.openQuotes.append(open) }
             coordinator.onContentHeight = { [weak self] height in
                 guard let self else {
                     return
@@ -168,6 +171,63 @@ final class QuoteToggleWebTests: XCTestCase {
             "typeof (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(QuoteToggleScript.handlerName))",
             on: stage)
         XCTAssertEqual(seen, "undefined", "the page world cannot reach the handler")
+    }
+
+    /// The places of the open quotes are told each time one opens or closes,
+    /// and forgotten with the document and the view.
+    func testTheOpenQuotesAreTold() async throws {
+        let stage: Stage = Stage()
+        try await load(try document(), on: stage)
+        XCTAssertEqual(stage.openQuotes, [nil], "as the document has them")
+        try await press(level: 1, on: stage)
+        try await press(level: 2, on: stage)
+        try await press(level: 1, on: stage)
+        XCTAssertEqual(stage.openQuotes, [nil, [0], [0, 1], [1]])
+        try await load(QuoteFolding.showing(.one, in: try document()), on: stage)
+        let started: [Int]? = try XCTUnwrap(stage.openQuotes.last)
+        XCTAssertTrue(started == nil || started == [0], "another document, whose first quote starts open")
+        // The open quote reports itself too, which can end the wait early.
+        try await press(level: 2, on: stage)
+        for _ in 0..<100 where stage.openQuotes.last != [0, 1] {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(stage.openQuotes.last, [0, 1], "one started open")
+        stage.coordinator.detach()
+        XCTAssertEqual(stage.openQuotes.last, .some(nil), "the body left the screen")
+    }
+
+    /// A real mail in a real web view: what its buttons open is copied as
+    /// Markdown, and what is folded is not.
+    func testWhatIsOpenIsCopied() async throws {
+        let directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("rimu-quote-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+        let header: (String, String) -> String = { name, date in
+            "<div style=\"border-top:solid 1pt\"><p><b>From:</b> \(name)<br><b>Sent:</b> \(date)<br><b>Subject:</b> Visit</p></div>"
+        }
+        let mail: String =
+            "From: Lena <lena@fair.example>\r\nSubject: Re: Visit\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+            + "<div><p>Thursday works.</p>\(header("Ingrid", "Tuesday"))<p>Could we move it?</p>\(header("Lena", "Monday"))"
+            + "<p>Wednesday is free.</p></div>"
+        let id: UInt64 = try service.openMessageFile(bytes: Data(mail.utf8)).id
+        let document: String = try service.renderMessage(messageId: id, allowRemote: false).document
+        let stage: Stage = Stage()
+        try await load(document, on: stage)
+        let copied: () throws -> [Bool] = {
+            let open: [Int] = (stage.openQuotes.last ?? nil) ?? QuoteFolding.openQuotes(in: document)
+            let message: MarkdownMessage = MarkdownMessage(
+                messageId: id, date: "", translation: nil, layout: .asSent, allowRemote: false, terms: [],
+                quotes: .open(places: open.map(UInt32.init)))
+            let markdown: String = try service.copiedMarkdown(messages: [message], scope: .message(messageId: id)).markdown
+            return ["Thursday works.", "> Could we move it?", "> > Wednesday is free."].map(markdown.contains)
+        }
+        XCTAssertEqual(try copied(), [true, false, false], "folded")
+        try await press(level: 1, on: stage)
+        XCTAssertEqual(try copied(), [true, true, false])
+        try await press(level: 2, on: stage)
+        XCTAssertEqual(try copied(), [true, true, true])
+        try await press(level: 1, on: stage)
+        XCTAssertEqual(try copied(), [true, false, false], "folded again, with the inner one still open inside it")
     }
 
     /// The button is the designed pill: 30 by 16 with three dots, and the

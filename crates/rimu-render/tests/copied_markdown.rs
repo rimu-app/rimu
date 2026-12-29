@@ -2,7 +2,7 @@
 //! send it.
 
 use pulldown_cmark::{Event, Options, Parser, Tag};
-use rimu_render::{CopiedText, CopyOptions, TrackerList};
+use rimu_render::{missing_quotes, CopiedText, CopyOptions, Layout, OpenQuotes, RemoteContent, ShownMail, TrackerList};
 
 /// The bundled tracker list.
 fn trackers() -> std::sync::Arc<TrackerList> {
@@ -11,21 +11,31 @@ fn trackers() -> std::sync::Arc<TrackerList> {
 
 /// The options of a single message, whose inline image `plan@x` is `plan.png`.
 fn options() -> CopyOptions<'static> {
-    CopyOptions {
-        heading_shift: 1,
-        image_name: &|id| (id == "plan@x").then(|| "plan.png".to_string()),
+    CopyOptions { heading_shift: 1, image_name: &|id| (id == "plan@x").then(|| "plan.png".to_string()) }
+}
+
+/// A mail as it is first shown.
+///
+/// Input: whether it is a forward.
+fn shown(is_forward: bool) -> ShownMail<'static> {
+    ShownMail {
+        is_forward,
+        layout: Layout::AsSent,
+        remote_content: RemoteContent::Block,
+        matches: None,
         translate: None,
+        open: OpenQuotes::Levels(0),
     }
 }
 
 /// An HTML mail that is not a forward.
 fn html(body: &str) -> CopiedText {
-    CopiedText::from_html(body, &trackers(), false)
+    CopiedText::from_html(body, &trackers(), &shown(false))
 }
 
 /// A plain-text mail that is not a forward.
 fn plain(text: &str) -> CopiedText {
-    CopiedText::from_plain_text(text, false)
+    CopiedText::from_plain_text(text, &shown(false))
 }
 
 /// The Markdown of an HTML mail that is alone in its conversation.
@@ -260,6 +270,13 @@ fn a_table_with_indented_text_in_a_cell_stays_a_table() {
     assert!(markdown.contains("| Ink"), "{markdown}");
 }
 
+/// The Markdown of a mail in a conversation with other messages before it.
+fn after(others: &[&CopiedText], mail: &CopiedText) -> String {
+    let conversation: Vec<&CopiedText> = others.iter().copied().chain([mail]).collect();
+    let missing = missing_quotes(&conversation);
+    mail.to_markdown(&missing[others.len()], &options())
+}
+
 /// The first message of the conversation below, and the answer to it.
 const FIRST: &str =
     "<div dir=\"ltr\"><div>Hi Anna,</div><div><br></div><div>Shall we meet on Monday at ten? The room is \
@@ -309,21 +326,21 @@ fn a_quote_the_conversation_has_is_left_out() {
         plain("Hi Anna,\n\nShall we meet on Monday\nat ten? The room is free.\nRoom <https://x.example/room>\nTomás");
     for (program, body) in answers() {
         for others in [&first, &first_as_text] {
-            assert_eq!(html(&body).to_markdown(&[others], &options()), "Monday is fine.", "{program}");
+            assert_eq!(after(&[others], &html(&body)), "Monday is fine.", "{program}");
         }
     }
 }
 
 #[test]
-fn a_quote_the_conversation_does_not_have_stays_a_quote() {
+fn a_quote_that_is_nowhere_in_the_conversation_stays() {
     let other = html("<p>Something else about Monday</p>");
     for (program, body) in answers() {
-        let markdown = html(&body).to_markdown(&[&other], &options());
+        let markdown = after(&[&other], &html(&body));
         assert!(markdown.starts_with("Monday is fine."), "{program}: {markdown}");
         assert!(markdown.contains("\n> Shall we meet on Monday at ten? The room is free."), "{program}: {markdown}");
         assert!(!markdown.contains("> >"), "{program}: {markdown}");
     }
-    let gmail = html(&answers()[0].1).to_markdown(&[&other], &options());
+    let gmail = after(&[&other], &html(&answers()[0].1));
     assert_eq!(
         gmail,
         "Monday is fine.\n\nOn Mon, 23 Nov 2026 at 10:05, Tomás Ruiz <t@fair.example> wrote:\n\n> Hi Anna,\n>\n\
@@ -342,7 +359,7 @@ fn a_changed_quote_stays() {
     };
     let sent = "<div>8 seats are available. <a href=\"https://meet.example/old?utm_source=x\">Join the meeting</a> or \
                 write to a@fair.example</div>";
-    let copy = |quote: &str| quoting(quote).to_markdown(&[&html(sent)], &options());
+    let copy = |quote: &str| after(&[&html(sent)], &quoting(quote));
     assert_eq!(copy(sent), "Please confirm.");
     assert_eq!(
         copy(&sent.replace("a@fair.example", "<a href=\"mailto:a@fair.example\">a@fair.example</a>")),
@@ -355,9 +372,9 @@ fn a_changed_quote_stays() {
     let rooms = "<div><a href=\"https://meet.example/old\">Monday room</a></div>\
                  <div><a href=\"https://meet.example/new\">Tuesday room</a></div>";
     let swapped = quoting("<div><a href=\"https://meet.example/new\">Monday room</a></div>");
-    let markdown = swapped.to_markdown(&[&html(rooms)], &options());
+    let markdown = after(&[&html(rooms)], &swapped);
     assert!(markdown.contains("> [Monday room](https://meet.example/new)"), "{markdown}");
-    assert_eq!(quoting(rooms).to_markdown(&[&html(rooms)], &options()), "Please confirm.");
+    assert_eq!(after(&[&html(rooms)], &quoting(rooms)), "Please confirm.");
 
     for (quote, stays) in [
         ("> The limit is 10 seats.\n> 8 are taken", false),
@@ -365,35 +382,33 @@ fn a_changed_quote_stays() {
         ("> The limit is 10 seats.\n> >8 are taken", true),
     ] {
         let text = plain(&format!("Please confirm.\n\nOn 5 Nov 2026, Alex wrote:\n{quote}"));
-        let markdown = text.to_markdown(&[&plain("The limit is 10 seats.\n8 are taken")], &options());
+        let markdown = after(&[&plain("The limit is 10 seats.\n8 are taken")], &text);
         assert_eq!(markdown != "Please confirm.", stays, "{quote}: {markdown}");
     }
 
     let text = plain("Please confirm.\n\nOn 5 Nov, Alex wrote:\n> The room link is https://meet.example/new");
-    let markdown = text.to_markdown(&[&plain("The room link is https://meet.example/old")], &options());
+    let markdown = after(&[&plain("The room link is https://meet.example/old")], &text);
     assert!(markdown.ends_with("> The room link is https://meet.example/new"), "{markdown}");
 }
 
-/// The words between quoted lines are the mail; nothing of it is lost.
+/// The words between quoted lines are the mail, and so are the lines.
 #[test]
-fn a_quote_with_answers_between_its_lines_stays() {
+fn a_quote_with_answers_after_it_stays() {
     let first = html(FIRST);
     let inside = answers()[0].1.replace("The room is free.", "</div><div>Yes!</div><div>The room is free.");
-    let markdown = html(&inside).to_markdown(&[&first], &options());
+    let markdown = after(&[&first], &html(&inside));
     assert!(markdown.contains("Yes!") && markdown.contains("> Shall we meet on Monday"), "{markdown}");
 
     let split =
         "<div>See below.</div><blockquote type=\"cite\"><div>Shall we meet on Monday at ten?</div></blockquote>\
                  <div>Yes</div><blockquote type=\"cite\"><div>The room is free.</div></blockquote>";
     assert_eq!(
-        html(split).to_markdown(&[&first], &options()),
-        "See below.\n\n> Shall we meet on Monday at ten?\n\nYes\n\n> The room is free."
+        after(&[&first], &html(split)),
+        "See below.\n\n> Shall we meet on Monday at ten?\n\nYes",
+        "the last one is folded"
     );
     let text = "> Shall we meet on Monday at ten?\nYes\n> The room is free.\n";
-    assert_eq!(
-        plain(text).to_markdown(&[&first], &options()),
-        "> Shall we meet on Monday at ten?\n\nYes\n\n> The room is free."
-    );
+    assert_eq!(after(&[&first], &plain(text)), "> Shall we meet on Monday at ten?\n\nYes", "the last one is folded");
 }
 
 /// Each quoted message is looked for on its own, however deep it is.
@@ -409,37 +424,33 @@ fn only_the_missing_one_of_several_quotes_stays() {
          <blockquote class=\"gmail_quote\">{second}</blockquote></div>"
     );
     let (oldest, second, third) = (html(oldest), html(&second), html(&third));
-    assert_eq!(third.to_markdown(&[&oldest, &second], &options()), "Signed.");
+    assert_eq!(after(&[&oldest, &second], &third), "Signed.");
     assert_eq!(
-        third.to_markdown(&[&second], &options()),
-        "Signed.\n\nOn 1 Nov 2026 Mira wrote:\n\n> The offer is attached, as agreed on the phone."
+        after(&[], &second),
+        "Hi Mira, looks good to me.\n\nOn 1 Nov 2026 Mira wrote:\n\n> The offer is attached, as agreed on the phone."
     );
-    assert_eq!(
-        third.to_markdown(&[&oldest], &options()),
-        "Signed.\n\nOn 2 Nov 2026 Tomás wrote:\n\n> Hi Mira, looks good to me."
-    );
+    assert_eq!(after(&[&second], &third), "Signed.", "the second message keeps the oldest");
+    assert_eq!(after(&[&oldest], &third), "Signed.\n\nOn 2 Nov 2026 Tomás wrote:\n\n> Hi Mira, looks good to me.");
 
     let text = plain(
         "Signed.\n\nOn 2 Nov 2026 Tomás wrote:\n> Hi Mira, looks good to me.\n>\n> On 1 Nov 2026 Mira wrote:\n\
          >> The offer is attached,\n>> as agreed on the phone.\n",
     );
-    assert_eq!(text.to_markdown(&[&oldest, &second], &options()), "Signed.");
+    assert_eq!(after(&[&oldest, &second], &text), "Signed.");
+    let own_part = html("<div>Hi Mira, looks good to me.</div>");
     assert_eq!(
-        text.to_markdown(&[&second], &options()),
+        after(&[&own_part], &text),
         "Signed.\n\nOn 1 Nov 2026 Mira wrote:\n\n> The offer is attached,\n> as agreed on the phone."
     );
+    assert_eq!(after(&[&oldest], &text), "Signed.\n\nOn 2 Nov 2026 Tomás wrote:\n\n> Hi Mira, looks good to me.");
     assert_eq!(
-        text.to_markdown(&[&oldest], &options()),
-        "Signed.\n\nOn 2 Nov 2026 Tomás wrote:\n\n> Hi Mira, looks good to me."
-    );
-    assert_eq!(
-        text.to_markdown(&[], &options()),
+        after(&[], &text),
         "Signed.\n\nOn 2 Nov 2026 Tomás wrote:\n\n> Hi Mira, looks good to me.\n>\n> On 1 Nov 2026 Mira wrote:\n>\n\
          > > The offer is attached,\n> > as agreed on the phone."
     );
 }
 
-/// Two messages that quote the same missing one both keep it.
+/// Of two messages that quote the same missing one the first keeps it.
 #[test]
 fn a_quote_in_another_message_is_not_that_message() {
     let quoting = |answer: &str| {
@@ -449,7 +460,8 @@ fn a_quote_in_another_message_is_not_that_message() {
         ))
     };
     let (one, two) = (quoting("Fine."), quoting("Thanks."));
-    assert!(one.to_markdown(&[&two], &options()).contains("> The offer is attached."));
+    assert!(after(&[], &one).contains("> The offer is attached."));
+    assert_eq!(after(&[&one], &two), "Thanks.");
 }
 
 #[test]
@@ -463,7 +475,7 @@ fn a_forwarded_message_is_a_quote_also_when_the_conversation_has_it() {
     );
     let rimu = format!("<p>Please book it.</p><div>{header}</div><br>{FIRST}");
     for body in [&gmail, &rimu] {
-        let markdown = html(body).to_markdown(&[&original], &options());
+        let markdown = after(&[&original], &html(body));
         assert_eq!(
             markdown,
             "Please book it.\n\n> ---------- Forwarded message ---------  \n> From: Tomás Ruiz  \n> Date: Mon, 23 Nov \
@@ -472,8 +484,8 @@ fn a_forwarded_message_is_a_quote_also_when_the_conversation_has_it() {
         );
     }
 
-    let outlook = CopiedText::from_html(&answers()[3].1, &trackers(), true);
-    assert!(outlook.to_markdown(&[&original], &options()).contains("> Shall we meet on Monday at ten?"));
+    let outlook = CopiedText::from_html(&answers()[3].1, &trackers(), &shown(true));
+    assert!(after(&[&original], &outlook).contains("> Shall we meet on Monday at ten?"));
     let without_note = html(&gmail.replace("Please book it.<br><br>", ""));
     assert!(without_note.to_markdown(&[], &options()).starts_with("> ----------"));
 
@@ -482,24 +494,10 @@ fn a_forwarded_message_is_a_quote_also_when_the_conversation_has_it() {
          meet?\n",
     );
     assert_eq!(
-        text.to_markdown(&[&original], &options()),
+        after(&[&original], &text),
         "Please book it.\n\n> ---------- Forwarded message ---------\n> From: Tomás\n> Date: Monday\n> Subject: Room\n>\n\
          > Shall we meet?"
     );
-}
-
-/// Quotes are compared as they were written, then the rest is translated.
-#[test]
-fn a_translation_comes_after_the_quotes_are_settled() {
-    let first = html(FIRST);
-    let shout = |fragments: &[&str]| -> Vec<String> {
-        fragments.iter().map(|fragment| fragment.replace("Monday is fine", "MONDAY IS FINE")).collect()
-    };
-    let options = CopyOptions { translate: Some(&shout), ..options() };
-    assert_eq!(html(&answers()[0].1).to_markdown(&[&first], &options), "MONDAY IS FINE.");
-    let text = plain("Monday is fine.\n\n> Shall we meet on Monday at ten?");
-    assert_eq!(text.to_markdown(&[&first], &options), "MONDAY IS FINE.");
-    assert_eq!(text.to_markdown(&[], &options), "MONDAY IS FINE.\n\n> Shall we meet on Monday at ten?");
 }
 
 #[test]

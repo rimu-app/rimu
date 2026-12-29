@@ -8,7 +8,7 @@ use ammonia::Builder;
 
 use crate::aria::{filter_aria, ARIA_ATTRS};
 use crate::document::{csp_for, wrap_document, BodyText};
-use crate::images::{strip_trackers, styles_are_inert};
+use crate::images::{strip_trackers, styles_are_inert, BlockedImages};
 use crate::matches::{mark_body, MatchFinder};
 use crate::quotes::{fold_html, Quotes};
 use crate::remote::{srcset_is_remote, style_blocks_remote};
@@ -169,7 +169,7 @@ pub fn render_html_translated(
 ) -> RenderedHtml {
     let other_remote = Arc::new(AtomicBool::new(false));
     let sanitized = build_sanitizer(Arc::clone(&other_remote), CidImages::Local).clean(html).to_string();
-    let (body, found) = strip_trackers(&sanitized, policy.remote_content, policy.trackers);
+    let (body, found) = strip_trackers(&sanitized, policy.remote_content, policy.trackers, BlockedImages::Replaced);
     // Remote CSS is looked for while the sender's styles are still there, so
     // a simplified mail reports the same remote content as the mail as sent.
     let style_remote = style_blocks_remote(&body);
@@ -257,9 +257,22 @@ pub fn sanitize_for_sending(html: &str, trackers: &TrackerList) -> SendableHtml 
     let sanitized = build_sanitizer(Arc::new(AtomicBool::new(false)), CidImages::Keep(Arc::clone(&content_ids)))
         .clean(html)
         .to_string();
-    let (html, _) = strip_trackers(&sanitized, RemoteContent::Allow, trackers);
+    let (html, _) = strip_trackers(&sanitized, RemoteContent::Allow, trackers, BlockedImages::Replaced);
     let content_ids = content_ids.lock().map(|ids| ids.clone()).unwrap_or_default();
     SendableHtml { html, content_ids }
+}
+
+/// Sanitizes received HTML for copying it as it is shown.
+///
+/// Inputs: the raw HTML, whether its remote images are shown, and the
+/// known-tracker list. Returns the body [`render_html`] starts from, with two
+/// differences that change nothing about the text: `cid:` sources stay as
+/// they are, and an image that is blocked follows its placeholder.
+pub(crate) fn body_for_copying(html: &str, remote_content: RemoteContent, trackers: &TrackerList) -> String {
+    let content_ids = Arc::new(Mutex::new(Vec::new()));
+    let sanitized =
+        build_sanitizer(Arc::new(AtomicBool::new(false)), CidImages::Keep(content_ids)).clean(html).to_string();
+    strip_trackers(&sanitized, remote_content, trackers, BlockedImages::Kept).0
 }
 
 /// What the sanitizer does with `cid:` image sources.
@@ -267,7 +280,7 @@ pub fn sanitize_for_sending(html: &str, trackers: &TrackerList) -> SendableHtml 
 enum CidImages {
     /// For display: rewrite to the app's `rimu-cid:` scheme.
     Local,
-    /// For sending: keep `cid:` and note each content id in the list.
+    /// For sending and copying: keep `cid:` and note each content id in the list.
     Keep(Arc<Mutex<Vec<String>>>),
 }
 

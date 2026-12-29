@@ -817,6 +817,7 @@ struct ExpandedMessageView: View {
                     document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader,
                     treatment: treatment,
                     onLinkHover: { [linkHover = reader.linkHover] href in linkHover.report(href) },
+                    onOpenQuotes: { [reader, id = message.id] open in reader.noteOpenQuotes(open, in: id) },
                     find: reader.find
                 )
                 // The pointer leaving the body hides the label even if the page missed it.

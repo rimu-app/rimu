@@ -2,17 +2,18 @@
 //! heading for each.
 //!
 //! The lines above each mail are written here, its text by
-//! `rimu_render::CopiedText`. Every message of the conversation is read, also
-//! when only one is copied, because what a mail quotes is left out when the
-//! conversation has it. `Bcc` is never read. An encrypted message is copied
-//! as it reads when it was opened; for one that was not, a line says so.
+//! `rimu_render::CopiedText`, as the reading view shows it: what is folded
+//! there is left out. A conversation keeps a folded message that is nowhere
+//! else in it. `Bcc` is never read. An encrypted message is copied as it
+//! reads when it was opened; for one that was not, a line says so.
 
 use rimu_mime::{display_body, no_extract, parse_message, DisplayBody};
 use rimu_model::{Address, DocId, ParsedAttachment};
 use rimu_render::{
-    header_heading, header_item, header_people, translate_plain_text, CopiedText, CopyOptions, FragmentTranslator,
-    HeaderPerson,
+    header_heading, header_item, header_people, missing_quotes, translate_plain_text, CopiedText, CopyOptions,
+    FragmentTranslator, HeaderPerson, Layout, MatchFinder, OpenQuotes, ShownMail,
 };
+use rimu_search::Highlighter;
 
 use crate::encrypted_mail::EncryptionStatus;
 use crate::error::{CoreError, Result};
@@ -40,6 +41,28 @@ pub struct CopiedMessage {
     pub date: String,
     /// The name of its language, when it is shown translated.
     pub translated_from: Option<String>,
+    /// How it is shown.
+    pub shown: ShownMessage,
+}
+
+/// How the reading view shows a message, which decides what is folded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownMessage {
+    /// Its layout.
+    pub layout: Layout,
+    /// Whether the reader asked for its remote content.
+    pub load_once: bool,
+    /// The words of the search that are marked in it.
+    pub terms: Vec<String>,
+    /// The folded quotes that are open.
+    pub open: OpenQuotes,
+}
+
+impl Default for ShownMessage {
+    /// A message as sent, with its remote content blocked and its quotes closed.
+    fn default() -> ShownMessage {
+        ShownMessage { layout: Layout::AsSent, load_once: false, terms: Vec::new(), open: OpenQuotes::Levels(0) }
+    }
 }
 
 /// What is copied of a conversation.
@@ -82,8 +105,9 @@ struct ReadMessage {
 impl Core {
     /// One message or a whole conversation as Markdown.
     ///
-    /// Inputs: every message of the conversation, oldest first, what is
-    /// copied of it, and the translator for the messages shown translated.
+    /// Inputs: the messages of the conversation, oldest first (for one
+    /// message that one is enough), what is copied of it, and the translator
+    /// for the messages shown translated.
     /// Returns the text and what is in it, [`CoreError::NotAMessage`] when
     /// the message to copy is not among them or does not parse, and the
     /// not-found error of [`Core::raw_message`] for one that is gone.
@@ -93,20 +117,34 @@ impl Core {
         scope: &CopyScope,
         translate: &MessageTranslator<'_>,
     ) -> Result<CopiedMarkdown> {
-        let read: Vec<ReadMessage> =
-            messages.iter().map(|message| self.read_for_copying(message.doc_id)).collect::<Result<_>>()?;
         let copied: Vec<usize> = match scope {
             CopyScope::Message(doc_id) => {
                 vec![messages.iter().position(|message| message.doc_id == *doc_id).ok_or(CoreError::NotAMessage)?]
             }
             CopyScope::Conversation { .. } => (0..messages.len()).collect(),
         };
+        let read: Vec<ReadMessage> = copied
+            .iter()
+            .map(|&index| self.read_for_copying(&messages[index], &|fragments| translate(index, fragments)))
+            .collect::<Result<_>>()?;
+        let mut kept: Vec<Vec<usize>> = vec![Vec::new(); read.len()];
+        match scope {
+            // What is folded on screen is not part of one message.
+            CopyScope::Message(_) => {}
+            CopyScope::Conversation { .. } => {
+                let (places, texts): (Vec<usize>, Vec<&CopiedText>) =
+                    read.iter().enumerate().filter_map(|(at, one)| one.text.as_ref().map(|text| (at, text))).unzip();
+                for (at, quotes) in places.into_iter().zip(missing_quotes(&texts)) {
+                    kept[at] = quotes;
+                }
+            }
+        }
         let mut blocks: Vec<String> = Vec::new();
         if let CopyScope::Conversation { subject } = scope {
             blocks.push(header_heading(1, or(subject, NO_SUBJECT)));
         }
-        for &index in &copied {
-            let (message, details) = (&messages[index], &read[index].details);
+        for ((&index, one), kept) in copied.iter().zip(&read).zip(&kept) {
+            let (message, details) = (&messages[index], &one.details);
             let translate = |fragments: &[&str]| translate(index, fragments);
             let translate: Option<&FragmentTranslator<'_>> = match message.translated_from {
                 Some(_) => Some(&translate),
@@ -130,20 +168,11 @@ impl Core {
                 }
             };
             blocks.extend(header_list(details, message, scope));
-            let others: Vec<&CopiedText> = read
-                .iter()
-                .enumerate()
-                .filter(|(other, _)| *other != index)
-                .filter_map(|(_, m)| m.text.as_ref())
-                .collect();
             let image_name = |id: &str| {
-                let images = &read[index].images;
-                images.iter().find(|(image, _)| image.eq_ignore_ascii_case(id)).map(|(_, name)| name.clone())
+                one.images.iter().find(|(image, _)| image.eq_ignore_ascii_case(id)).map(|(_, name)| name.clone())
             };
-            blocks.push(match &read[index].text {
-                Some(text) => {
-                    text.to_markdown(&others, &CopyOptions { heading_shift, image_name: &image_name, translate })
-                }
+            blocks.push(match &one.text {
+                Some(text) => text.to_markdown(kept, &CopyOptions { heading_shift, image_name: &image_name }),
                 None => NOT_OPENED.to_string(),
             });
         }
@@ -151,14 +180,16 @@ impl Core {
         Ok(CopiedMarkdown {
             markdown: blocks.join("\n\n") + "\n",
             messages: copied.len(),
-            encrypted: copied.iter().filter(|&&index| read[index].text.is_none()).count(),
+            encrypted: read.iter().filter(|one| one.text.is_none()).count(),
         })
     }
 
     /// Reads a message for copying.
     ///
-    /// Input: the id of a stored or file message.
-    fn read_for_copying(&self, doc_id: DocId) -> Result<ReadMessage> {
+    /// Inputs: a stored or file message, and the translator, which is used
+    /// when the message is shown translated.
+    fn read_for_copying(&self, message: &CopiedMessage, translate: &FragmentTranslator<'_>) -> Result<ReadMessage> {
+        let (doc_id, shown) = (message.doc_id, &message.shown);
         let details = self.message_details(doc_id)?;
         let is_open = match self.encryption_status(doc_id)? {
             None | Some(EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. }) => true,
@@ -168,13 +199,21 @@ impl Core {
             return Ok(ReadMessage { details, text: None, images: Vec::new() });
         }
         let raw = self.readable_message(doc_id)?;
-        let is_forward = is_forward_subject(&details.subject);
+        let highlighter = Highlighter::from_term_list(&shown.terms);
+        let find = |text: &str| highlighter.ranges(text);
+        let matches: Option<&MatchFinder<'_>> = if highlighter.is_empty() { None } else { Some(&find) };
+        let shown = ShownMail {
+            is_forward: is_forward_subject(&details.subject),
+            layout: shown.layout,
+            remote_content: self.remote_shown(doc_id, &raw, shown.load_once)?.state.content(),
+            matches,
+            translate: message.translated_from.as_ref().map(|_| translate),
+            open: shown.open.clone(),
+        };
         let text = match display_body(&raw) {
-            Some(DisplayBody::Html(html)) => {
-                CopiedText::from_html(&html, &self.tracker_lists().current().0, is_forward)
-            }
-            Some(DisplayBody::Text(text)) => CopiedText::from_plain_text(&text, is_forward),
-            None => CopiedText::from_plain_text("", is_forward),
+            Some(DisplayBody::Html(html)) => CopiedText::from_html(&html, &self.tracker_lists().current().0, &shown),
+            Some(DisplayBody::Text(text)) => CopiedText::from_plain_text(&text, &shown),
+            None => CopiedText::from_plain_text("", &shown),
         };
         let parts = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?.attachments;
         let images = parts.into_iter().filter_map(|part| Some((part.content_id?, part.filename?))).collect();

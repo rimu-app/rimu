@@ -83,8 +83,7 @@ final class CopyMarkdownTests: XCTestCase {
         XCTAssertEqual(MarkdownCopyText.date(nil), "")
     }
 
-    /// The key copies the message a reply would answer, and tells the core
-    /// about every message of the conversation, oldest first, folded ones too.
+    /// The key copies the message a reply would answer, and nothing of the others.
     func testTheKeyCopiesTheMessageAReplyWouldAnswer() async throws {
         let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self)
         await app.model.perform(.copyMessageMarkdown)
@@ -94,16 +93,72 @@ final class CopyMarkdownTests: XCTestCase {
         XCTAssertEqual(app.model.reader.replyTargetID, 2)
         await app.model.perform(.copyMessageMarkdown)
         XCTAssertEqual(app.scopes.last, .message(messageId: 2))
-        let expected: [MarkdownMessage] = [3, 2, 1].map { id in
-            MarkdownMessage(
-                messageId: id, date: MarkdownCopyText.date(FakeMailService.row(id: id, read: true).date),
-                translation: nil)
+        let expected: [[MarkdownMessage]] = [1, 2].map { id in
+            [
+                MarkdownMessage(
+                    messageId: id, date: MarkdownCopyText.date(FakeMailService.row(id: id, read: true).date),
+                    translation: nil, layout: .asSent, allowRemote: false, terms: [], quotes: .open(places: []))
+            ]
         }
-        for call in app.service.copiedMarkdownStore.calls {
-            XCTAssertEqual(call.messages, expected)
-        }
+        XCTAssertEqual(app.service.copiedMarkdownStore.calls.map(\.messages), expected)
         XCTAssertEqual(app.service.copiedMarkdownStore.mainThreadCalls, 0)
         XCTAssertEqual(app.toast, "Message copied as Markdown")
+    }
+
+    // MARK: What is open on screen
+
+    /// A mail with a quoted message and another one inside it.
+    private static let withQuotes: String = {
+        let open: (Int) -> String = { "\(QuoteFolding.openPrefix)\($0)\(QuoteFolding.closedSuffix)</summary>" }
+        return "<p>new</p>\(open(1))<p>one</p>\(open(2))<p>two</p></details></details>"
+    }()
+
+    /// The quotes said to be open in the last copy, message by message.
+    ///
+    /// - Parameter app: The app.
+    /// - Returns: The quotes, oldest message first.
+    private func quotes(_ app: CopyMarkdownApp) -> [MarkdownQuotes] {
+        app.service.copiedMarkdownStore.calls.last?.messages.map(\.quotes) ?? []
+    }
+
+    /// The quotes the setting opens are copied, in messages that are not
+    /// expanded too, and so are those opened by hand.
+    func testQuotesOpenOnScreenAreTold() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self, open: nil)
+        app.service.setDocument(Self.withQuotes, for: 1)
+        await app.model.open(1)
+        await app.model.perform(.copyConversationMarkdown)
+        XCTAssertEqual(quotes(app), [.levels(count: 0), .levels(count: 0), .open(places: [])])
+
+        app.model.reader.noteOpenQuotes([0, 1], in: 1)
+        for command in commands {
+            await app.model.perform(command)
+            XCTAssertEqual(quotes(app).last, .open(places: [0, 1]), "opened by hand")
+        }
+        app.model.reader.noteOpenQuotes([], in: 1)
+        await app.model.perform(.copyMessageMarkdown)
+        XCTAssertEqual(quotes(app), [.open(places: [])], "closed again")
+
+        for (shown, places) in [(ShownQuotes.one, [0]), (.two, [0, 1]), (.all, [0, 1])] as [(ShownQuotes, [UInt32])] {
+            app.model.reader.noteOpenQuotes(nil, in: 1)
+            app.model.general.shownQuotes = shown
+            await app.model.reader.renderAgain(1)
+            await app.model.perform(.copyConversationMarkdown)
+            let folded: MarkdownQuotes = .levels(count: shown.levels)
+            XCTAssertEqual(quotes(app), [folded, folded, .open(places: places)], "\(shown)")
+        }
+    }
+
+    /// The core is told what else decides what is folded.
+    func testHowAMessageIsShownIsTold() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self)
+        app.model.simplified.toggle(1)
+        app.model.simplified.toggle(2)
+        await app.model.reader.renderAgain(1)
+        await app.model.perform(.copyConversationMarkdown)
+        let messages: [MarkdownMessage] = try XCTUnwrap(app.service.copiedMarkdownStore.calls.last?.messages)
+        XCTAssertEqual(messages.map(\.layout), [.asSent, .simplified, .simplified])
+        XCTAssertEqual(messages.map(\.allowRemote), [false, false, false])
     }
 
     /// The conversation goes with the subject shown above it.

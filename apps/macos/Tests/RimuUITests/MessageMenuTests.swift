@@ -198,7 +198,7 @@ final class MessageMenuTests: XCTestCase {
             switch item {
             case .copyMessage:
                 XCTAssertEqual(app.scopes, [.message(messageId: 2)])
-                XCTAssertEqual(app.service.copiedMarkdownStore.calls.first?.messages.map(\.messageId), [3, 2, 1])
+                XCTAssertEqual(app.service.copiedMarkdownStore.calls.first?.messages.map(\.messageId), [2])
             case .copyConversation:
                 XCTAssertEqual(app.scopes, [.conversation(subject: "Subject 1")])
             case .print:

@@ -4,10 +4,11 @@
 
 use std::cell::RefCell;
 
-use rimu_core::{CopiedMessage, CopyScope};
+use rimu_core::{CopiedMessage, CopyScope, OpenQuotes, ShownMessage};
 use rimu_translate::Markup;
 
 use crate::error::RimuError;
+use crate::types::MessageLayout;
 use crate::{Result, Rimu};
 
 /// A message of the conversation text is copied from.
@@ -20,6 +21,40 @@ pub struct MarkdownMessage {
     pub date: String,
     /// The translation it is shown in; `None` for the original.
     pub translation: Option<MarkdownTranslation>,
+    /// Its layout.
+    pub layout: MessageLayout,
+    /// Whether the reader asked for its remote content.
+    pub allow_remote: bool,
+    /// The words of the search that are marked in it.
+    pub terms: Vec<String>,
+    /// The quoted earlier messages that are open; the others are left out.
+    pub quotes: MarkdownQuotes,
+}
+
+/// The quoted earlier messages of a mail that are open on screen.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum MarkdownQuotes {
+    /// Those down to a level: 0 for none, 1 for the message being answered.
+    Levels {
+        /// The level.
+        count: u32,
+    },
+    /// Those at these places among the `<details class="rimu-quote">`
+    /// elements of the rendered document, from 0.
+    Open {
+        /// The places.
+        places: Vec<u32>,
+    },
+}
+
+impl From<MarkdownQuotes> for OpenQuotes {
+    /// Convert to the core's type.
+    fn from(quotes: MarkdownQuotes) -> Self {
+        match quotes {
+            MarkdownQuotes::Levels { count } => OpenQuotes::Levels(count as usize),
+            MarkdownQuotes::Open { places } => OpenQuotes::These(places.into_iter().map(|at| at as usize).collect()),
+        }
+    }
 }
 
 /// The translation a message is shown in.
@@ -64,9 +99,10 @@ pub struct CopiedMarkdown {
 impl Rimu {
     /// One message or a whole conversation as Markdown for the clipboard.
     ///
-    /// Inputs: every message of the conversation, oldest first (for one
-    /// message too: what it quotes is left out when the conversation has
-    /// it), and what is copied. Reads the store and, for a message shown
+    /// Inputs: the messages of the conversation, oldest first (for one
+    /// message that one is enough), and what is copied. Quoted earlier
+    /// messages that are closed are left out; a conversation keeps one that
+    /// is nowhere else in it. Reads the store and, for a message shown
     /// translated, translates it (its texts are remembered from showing it).
     /// Returns the text and what is in it, `NotFound` when a message is
     /// gone, and what `render_message_translated` returns when a
@@ -92,6 +128,12 @@ impl Rimu {
                 doc_id: message.message_id,
                 date: message.date.clone(),
                 translated_from: message.translation.as_ref().map(|shown| shown.language_name.clone()),
+                shown: ShownMessage {
+                    layout: message.layout.into(),
+                    load_once: message.allow_remote,
+                    terms: message.terms.clone(),
+                    open: message.quotes.clone().into(),
+                },
             })
             .collect();
         let scope = match scope {
@@ -157,7 +199,16 @@ mod tests {
         let message_id = rimu.core.ingest(&location, raw.as_bytes()).unwrap().doc_id;
         let translation =
             Some(MarkdownTranslation { from: "ru".into(), to: "en".into(), language_name: "Russian".into() });
-        (dir, rimu, MarkdownMessage { message_id, date: "5 March 2026, 09:07".into(), translation })
+        let message = MarkdownMessage {
+            message_id,
+            date: "5 March 2026, 09:07".into(),
+            translation,
+            layout: MessageLayout::AsSent,
+            allow_remote: false,
+            terms: Vec::new(),
+            quotes: MarkdownQuotes::Levels { count: 0 },
+        };
+        (dir, rimu, message)
     }
 
     #[test]

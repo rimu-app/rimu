@@ -14,8 +14,9 @@
 //! * [`pasted_tables_markdown`] turns pasted HTML that holds a table into Markdown.
 //! * [`html_to_markdown`] turns the HTML of a draft written elsewhere into Markdown.
 //! * [`CopiedText`] turns received mail into Markdown for the clipboard, without the
-//!   earlier messages the conversation has anyway; [`header_heading`],
-//!   [`header_people`] and [`header_item`] write the lines above it.
+//!   quoted messages the reading view folds; [`missing_quotes`] finds those a
+//!   conversation does not have. [`header_heading`], [`header_people`] and
+//!   [`header_item`] write the lines above it.
 //! * [`TrackerList`] holds known email trackers ([`trackers`]).
 //! * [`clean_link`] strips tracking parameters from a clicked link.
 
@@ -41,7 +42,7 @@ pub mod trackers;
 mod translate;
 mod url;
 
-pub use copied_markdown::{CopiedText, CopyOptions};
+pub use copied_markdown::{missing_quotes, CopiedText, CopyOptions, OpenQuotes, ShownMail};
 pub use document::{
     csp_for, escape_html, render_plain_text, render_plain_text_marked, BASE_STYLE, CSP_ALLOW, CSP_BLOCK,
 };

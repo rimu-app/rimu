@@ -52,16 +52,32 @@ impl RemoteImages {
     }
 }
 
+/// What stands for a remote image the policy blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockedImages {
+    /// Its placeholder.
+    Replaced,
+    /// Its placeholder with the image after it: for text that names images
+    /// and is folded as it is shown.
+    Kept,
+}
+
 /// Removes trackers from a sanitized body, counts remote images and, under
 /// the blocking policy, replaces each remote image with a placeholder.
 ///
-/// Inputs: the sanitizer's output, the remote-content policy and the list of
-/// known trackers. Known-tracker `<img>` tags and tracking pixels are
-/// dropped; known-tracker `background` attributes are dropped; known-tracker
-/// URLs in `style` attributes and `<style>` blocks are made inert. Under the
-/// blocking policy every other remote image becomes a
-/// [`blocked_placeholder`]. Returns the new body and what was found.
-pub(crate) fn strip_trackers(body: &str, policy: RemoteContent, list: &TrackerList) -> (String, RemoteImages) {
+/// Inputs: the sanitizer's output, the remote-content policy, the list of
+/// known trackers, and whether blocked images stay after their placeholders.
+/// Known-tracker `<img>` tags and tracking pixels are dropped; known-tracker
+/// `background` attributes are dropped; known-tracker URLs in `style`
+/// attributes and `<style>` blocks are made inert. Under the blocking policy
+/// every other remote image becomes a [`blocked_placeholder`]. Returns the new
+/// body and what was found.
+pub(crate) fn strip_trackers(
+    body: &str,
+    policy: RemoteContent,
+    list: &TrackerList,
+    blocked: BlockedImages,
+) -> (String, RemoteImages) {
     let lower = body.to_ascii_lowercase();
     let mut out = String::with_capacity(body.len());
     let mut found = RemoteImages::default();
@@ -105,6 +121,10 @@ pub(crate) fn strip_trackers(body: &str, policy: RemoteContent, list: &TrackerLi
                 RemoteContent::Block => {
                     found.other_remote |= value("style").is_some_and(css_is_remote);
                     out.push_str(&blocked_placeholder(src, value("alt"), value("width"), value("height")));
+                    match blocked {
+                        BlockedImages::Replaced => {}
+                        BlockedImages::Kept => out.push_str(tag),
+                    }
                     cursor = end;
                     continue;
                 }
@@ -474,7 +494,7 @@ mod tests {
     #[test]
     fn style_text_is_left_alone() {
         let body = "<style>/* <img src=\"https://t/p.gif\" width=\"1\"> */</style><p>x</p>";
-        let (out, found) = strip_trackers(body, RemoteContent::Block, &TrackerList::default());
+        let (out, found) = strip_trackers(body, RemoteContent::Block, &TrackerList::default(), BlockedImages::Replaced);
         assert_eq!(out, body);
         assert_eq!(found, RemoteImages::default());
     }

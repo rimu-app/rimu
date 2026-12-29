@@ -1,34 +1,75 @@
-//! Received mail as Markdown for the clipboard.
+//! Received mail as Markdown for the clipboard, as the reading view shows it.
 //!
-//! [`CopiedText`] reads a mail once; [`CopiedText::to_markdown`] writes it
-//! next to the other messages of its conversation:
+//! [`CopiedText`] reads a mail once; [`CopiedText::to_markdown`] writes it:
 //!
-//! * HTML is sanitized, loses its trackers and is simplified as for the
-//!   simplified view ([`crate::simplify`]), which drops what the sender hid
-//!   and tables that only lay the mail out. What the sender's styles say
-//!   about the text itself is kept as classes first.
-//! * Quoted earlier messages are found by the folding ([`crate::quotes`]).
-//!   One that another message of the conversation has is left out
-//!   ([`crate::quoted_text`]); any other stays, as a quote. So does one with
-//!   answers between its lines, and a forwarded message.
-//! * A translation comes last, when the quotes are settled on the text as it
-//!   was written.
-//! * [`crate::draft_markdown`] and [`crate::plain_markdown`] write what is
-//!   left.
+//! * The body goes through the steps of [`crate::sanitize`]'s rendering:
+//!   sanitized, laid out, translated, matches marked, quotes folded. What the
+//!   reading view folds is therefore what is folded here ([`crate::quotes`]).
+//! * A folded quote is left out, one that is open on screen stays, as a
+//!   quote. What is not folded stays: answers between quoted lines, and a
+//!   forwarded message, which is written as a quote.
+//! * In a conversation, [`missing_quotes`] finds the folded messages that are
+//!   nowhere in it, which stay too.
+//! * The rest is simplified ([`crate::simplify`]), which drops what the
+//!   sender hid and tables that only lay the mail out. What the sender's
+//!   styles say about the text itself is kept as classes first.
+//! * [`crate::draft_markdown`] and [`crate::plain_markdown`] write it.
 
 use crate::draft_markdown::{
     nodes_to_markdown, unescape, CopyRules, INDENTED_CLASS, ITALIC_CLASS, PLAIN_CLASS, PRE_CLASS, STRUCK_CLASS,
 };
+use crate::matches::{mark_body, MatchFinder, MARK_CLASS};
 use crate::plain_markdown::{plain_to_markdown, QuotedLine};
 use crate::quoted_text::{introduction, is_in_conversation, shows_address, OwnText};
-use crate::quotes::{fold_html_with, plain_quotes, without_marks, Forwards, FORWARD_LEVEL, LINE_ELEMENTS};
-use crate::sanitize::sanitize_for_sending;
+use crate::quotes::{fold_html_with, plain_folding, without_marks, Forwards, FORWARD_LEVEL, LINE_ELEMENTS};
+use crate::sanitize::{body_for_copying, Layout, RemoteContent};
 use crate::simplify::{declarations, parse, simplify, write_nodes, Element, Node};
 use crate::trackers::TrackerList;
 use crate::translate::{translate_body, translate_plain_text, FragmentTranslator};
 
 /// The attribute the folding writes a quote's level in.
 const LEVEL: &str = "data-rimu-level";
+
+/// The attribute that numbers the folded quotes in document order, from 0.
+const NUMBER: &str = "data-rimu-quote";
+
+/// The folded quotes that are open on screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenQuotes {
+    /// Those down to a level; 0 for none, 1 for the message being answered.
+    Levels(usize),
+    /// Those at these places among the folded quotes, in document order from
+    /// 0. One inside a closed quote does not show.
+    These(Vec<usize>),
+}
+
+impl OpenQuotes {
+    /// Whether a quote is open.
+    ///
+    /// Inputs: its place and its level.
+    fn has(&self, index: usize, level: usize) -> bool {
+        match self {
+            OpenQuotes::Levels(levels) => level <= *levels,
+            OpenQuotes::These(places) => places.contains(&index),
+        }
+    }
+}
+
+/// How the reading view shows a mail.
+pub struct ShownMail<'a> {
+    /// Whether the subject says it is a forward.
+    pub is_forward: bool,
+    /// The layout of an HTML mail.
+    pub layout: Layout,
+    /// Whether its remote images are loaded.
+    pub remote_content: RemoteContent,
+    /// Finds the search matches that are marked, if there is a search.
+    pub matches: Option<&'a MatchFinder<'a>>,
+    /// Translates the text; `None` shows it as it was written.
+    pub translate: Option<&'a FragmentTranslator<'a>>,
+    /// The quotes that are open.
+    pub open: OpenQuotes,
+}
 
 /// How a mail is written; see [`CopiedText::to_markdown`].
 pub struct CopyOptions<'a> {
@@ -37,17 +78,28 @@ pub struct CopyOptions<'a> {
     pub heading_shift: usize,
     /// The file name of an inline image, by its content id.
     pub image_name: &'a dyn Fn(&str) -> Option<String>,
-    /// Translates the text; `None` keeps the original.
-    pub translate: Option<&'a FragmentTranslator<'a>>,
 }
 
 /// A mail read for copying.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopiedText {
-    /// The body with its quotes found.
+    /// The body as it is shown, with its quotes found.
     body: Body,
-    /// What the mail says itself, for the quotes of the others.
+    /// What the mail says itself, as it was written.
     own: OwnText,
+    /// Its folded quotes, in document order.
+    quotes: Vec<Quote>,
+}
+
+/// A folded quote.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Quote {
+    /// Its lines as they were written, without the quotes inside it.
+    lines: Vec<String>,
+    /// How many pictures it has.
+    pictures: usize,
+    /// Whether it shows: it is open, and so is every quote around it.
+    is_open: bool,
 }
 
 /// The body of a mail with its quotes found.
@@ -55,8 +107,8 @@ pub struct CopiedText {
 enum Body {
     /// An HTML body: folded quotes are `<details>` elements.
     Html(Vec<Node>),
-    /// A plain text: the sender's own part, then the quotes, each inside the
-    /// one before it.
+    /// A plain text: the sender's own part, then the forwarded message and
+    /// the quotes, each inside the one before it.
     Plain(Vec<PlainPart>),
 }
 
@@ -65,81 +117,265 @@ enum Body {
 struct PlainPart {
     /// Its lines, up to the next part.
     lines: Vec<QuotedLine>,
-    /// Whether it is, or is part of, a forwarded message: it always stays.
-    is_forward: bool,
+    /// What it is.
+    kind: PartKind,
+}
+
+/// What a part of a plain-text mail is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PartKind {
+    /// The sender's own text.
+    Own,
+    /// A forwarded message.
+    Forward,
+    /// The folded quote at this place.
+    Quote(usize),
 }
 
 impl CopiedText {
     /// Reads an HTML mail.
     ///
-    /// Inputs: the body as sent, the known trackers, and whether the subject
-    /// says it is a forward.
-    pub fn from_html(html: &str, trackers: &TrackerList, is_forward: bool) -> CopiedText {
-        let clean = sanitize_for_sending(html, trackers).html;
-        let (nodes, css) = parse(&clean);
-        let mut styled = format!("<style>{css}</style>");
-        write_nodes(&keep_text_styles(nodes), &mut styled);
-        let folded = fold_html_with(&simplify(&styled), is_forward, Forwards::Mark);
-        let (nodes, _) = parse(&folded);
-        let own = Lines::of(&nodes);
+    /// Inputs: the body as sent, the known trackers, and how it is shown.
+    pub fn from_html(html: &str, trackers: &TrackerList, shown: &ShownMail<'_>) -> CopiedText {
+        let clean = body_for_copying(html, shown.remote_content, trackers);
+        let original = folded_html(&clean, shown, None);
+        let own = Lines::of(&original);
         let pictures = own.pictures;
-        CopiedText { own: OwnText::new(&own.done(), pictures), body: Body::Html(nodes) }
+        let mut quotes = Vec::new();
+        collect_quotes(&original, &shown.open, true, &mut quotes);
+        let nodes = match shown.translate {
+            None => original,
+            Some(translate) => {
+                let translated = folded_html(&clean, shown, Some(translate));
+                let mut found = Vec::new();
+                collect_quotes(&translated, &shown.open, true, &mut found);
+                // Translated labels can be folded otherwise. A quote is then
+                // known by its translation only.
+                if found.len() != quotes.len() {
+                    quotes = found;
+                }
+                translated
+            }
+        };
+        CopiedText { own: OwnText::new(&own.done(), pictures), quotes, body: Body::Html(nodes) }
     }
 
     /// Reads a plain-text mail.
     ///
-    /// Inputs: the decoded text, and whether the subject says it is a forward.
-    pub fn from_plain_text(text: &str, is_forward: bool) -> CopiedText {
-        let mut parts: Vec<PlainPart> = Vec::new();
-        let mut start = 0;
-        let mut is_part_of_forward = false;
-        let quotes = plain_quotes(text, is_forward, Forwards::Mark);
-        let ends = quotes.iter().map(|quote| (quote.start, quote.is_forward)).chain([(text.len(), false)]);
-        for (end, next_is_forward) in ends {
-            let lines = text[start..end].lines().map(quoted_line).collect();
-            parts.push(PlainPart { lines, is_forward: is_part_of_forward });
-            start = end;
-            is_part_of_forward = next_is_forward;
-        }
-        let own: Vec<String> = parts
+    /// Inputs: the decoded text, and how it is shown.
+    pub fn from_plain_text(text: &str, shown: &ShownMail<'_>) -> CopiedText {
+        let original = plain_parts(text, shown.is_forward);
+        let own: Vec<String> = original
             .iter()
-            .enumerate()
-            .filter(|(index, part)| *index == 0 || part.is_forward)
-            .flat_map(|(_, part)| compared_texts(&part.lines, None).0)
+            .filter(|part| match part.kind {
+                PartKind::Own | PartKind::Forward => true,
+                PartKind::Quote(_) => false,
+            })
+            .flat_map(|part| compared_texts(&part.lines, None).0)
             .collect();
-        CopiedText { own: OwnText::new(&own, 0), body: Body::Plain(parts) }
+        let mut quotes = plain_quotes(&original, &shown.open);
+        let parts = match shown.translate {
+            None => original,
+            Some(translate) => {
+                let translated = plain_parts(&translate_plain_text(text, translate), shown.is_forward);
+                let found = plain_quotes(&translated, &shown.open);
+                if found.len() != quotes.len() {
+                    quotes = found;
+                }
+                translated
+            }
+        };
+        CopiedText { own: OwnText::new(&own, 0), quotes, body: Body::Plain(parts) }
     }
 
     /// Writes the mail as Markdown.
     ///
-    /// Inputs: the other messages of the conversation, and the options.
-    /// Returns the text to stand after a list of header lines, without blank
-    /// lines around it.
-    pub fn to_markdown(&self, others: &[&CopiedText], options: &CopyOptions<'_>) -> String {
-        let others: Vec<&OwnText> = others.iter().map(|other| &other.own).collect();
+    /// Inputs: the places of the folded quotes that stay although they are
+    /// closed (see [`missing_quotes`]), and the options. Returns the text to
+    /// stand after a list of header lines, without blank lines around it.
+    pub fn to_markdown(&self, kept: &[usize], options: &CopyOptions<'_>) -> String {
+        let stays = |index: usize| kept.contains(&index) || self.quotes.get(index).is_some_and(|quote| quote.is_open);
         let markdown = match &self.body {
             Body::Html(nodes) => {
-                let settled = settled(nodes, has_open_quote(nodes), &others);
-                let translated = options.translate.map(|translate| {
-                    let mut body = String::new();
-                    write_nodes(&settled, &mut body);
-                    parse(&translate_body(&body, translate)).0
-                });
                 let rules = CopyRules { heading_shift: options.heading_shift, image_name: options.image_name };
-                nodes_to_markdown(translated.as_ref().unwrap_or(&settled), &rules)
+                nodes_to_markdown(&settled(nodes, &stays), &rules)
             }
-            Body::Plain(parts) => {
-                let lines = settled_lines(parts, &others);
-                let translated = options.translate.map(|translate| {
-                    let text: Vec<String> =
-                        lines.iter().map(|line| format!("{}{}", "> ".repeat(line.depth), line.text)).collect();
-                    translate_plain_text(&text.join("\n"), translate).lines().map(quoted_line).collect::<Vec<_>>()
-                });
-                plain_to_markdown(translated.as_ref().unwrap_or(&lines))
-            }
+            Body::Plain(parts) => plain_to_markdown(&settled_lines(parts, &stays)),
         };
         apart_from_list(&markdown)
     }
+}
+
+/// The folded quotes to copy with a conversation although they are closed:
+/// each message that is quoted in it and nowhere else in the copy.
+///
+/// Input: the messages, oldest first. A quote is taken for a message of the
+/// conversation only when that says all the quote says
+/// (`crate::quoted_text`). In doubt it stays, at the first message that
+/// has it. Returns the places of the quotes that stay, message by message.
+pub fn missing_quotes(messages: &[&CopiedText]) -> Vec<Vec<usize>> {
+    let own_text = |quote: &Quote| OwnText::new(&said(quote), quote.pictures);
+    // The quotes the copy has already, beginning with those open on screen.
+    let mut copied: Vec<OwnText> =
+        messages.iter().flat_map(|mail| &mail.quotes).filter(|quote| quote.is_open).map(own_text).collect();
+    let mut missing = Vec::with_capacity(messages.len());
+    for (index, mail) in messages.iter().enumerate() {
+        let mut stay = Vec::new();
+        for (place, quote) in mail.quotes.iter().enumerate().filter(|(_, quote)| !quote.is_open) {
+            let is_known = if said(quote).is_empty() {
+                // Pictures alone do not tell which message it is.
+                quote.pictures == 0 || copied.contains(&own_text(quote))
+            } else {
+                let others = messages.iter().enumerate().filter(|(other, _)| *other != index).map(|(_, m)| &m.own);
+                let others: Vec<&OwnText> = others.chain(&copied).collect();
+                is_in_conversation(&quote.lines, quote.pictures, &others)
+            };
+            if !is_known {
+                stay.push(place);
+                copied.push(own_text(quote));
+            }
+        }
+        missing.push(stay);
+    }
+    missing
+}
+
+/// The lines of a quote after those that introduce it.
+fn said(quote: &Quote) -> Vec<String> {
+    let shown: Vec<&String> = quote.lines.iter().filter(|line| !line.trim().is_empty()).collect();
+    shown[introduction(&shown)..].iter().map(|line| line.to_string()).collect()
+}
+
+/// An HTML body as the reading view folds it, without the sender's layout.
+///
+/// Inputs: the body from [`body_for_copying`], how it is shown, and the
+/// translator, if it is to be translated. Returns the nodes. Each folded
+/// quote is a `<details>` with its place in [`NUMBER`].
+fn folded_html(clean: &str, shown: &ShownMail<'_>, translate: Option<&FragmentTranslator<'_>>) -> Vec<Node> {
+    let folded = |body: String| {
+        let body = translate.map_or_else(|| body.clone(), |translate| translate_body(&body, translate));
+        let body = shown.matches.map_or_else(|| body.clone(), |find| mark_body(&body, find));
+        let (nodes, css) = parse(&fold_html_with(&body, shown.is_forward, Forwards::Mark));
+        (numbered(nodes, &mut 0), css)
+    };
+    match shown.layout {
+        Layout::AsSent => {
+            let (nodes, css) = folded(clean.to_string());
+            parse(&simplified(nodes, &css)).0
+        }
+        Layout::Simplified => {
+            let (nodes, css) = parse(clean);
+            folded(simplified(nodes, &css)).0
+        }
+    }
+}
+
+/// Simplifies a body and keeps what its styles say about the text.
+///
+/// Inputs: its nodes and its style sheets. Returns the HTML.
+fn simplified(nodes: Vec<Node>, css: &str) -> String {
+    let mut styled = format!("<style>{css}</style>");
+    write_nodes(&keep_text_styles(nodes), &mut styled);
+    simplify(&styled)
+}
+
+/// Numbers the folded quotes, and takes out what the reading view adds to a
+/// mail: the marks of search matches and what stands for blocked images.
+///
+/// Inputs: the nodes and the next number. Returns the nodes.
+fn numbered(nodes: Vec<Node>, next: &mut usize) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        match node {
+            Node::Placeholder(_) => {}
+            Node::Text(text) => match out.last_mut() {
+                // A match is part of the text around it.
+                Some(Node::Text(before)) => before.push_str(&text),
+                Some(_) | None => out.push(Node::Text(text)),
+            },
+            Node::Element(element) if element.name == "mark" && element.attribute("class") == Some(MARK_CLASS) => {
+                for child in numbered(element.children, next) {
+                    match (out.last_mut(), child) {
+                        (Some(Node::Text(before)), Node::Text(text)) => before.push_str(&text),
+                        (_, child) => out.push(child),
+                    }
+                }
+            }
+            Node::Element(mut element) => {
+                if quote_level(&element).is_some_and(|level| level != FORWARD_LEVEL) {
+                    element.attributes.push((NUMBER.to_string(), next.to_string()));
+                    *next += 1;
+                }
+                element.children = numbered(element.children, next);
+                out.push(Node::Element(element));
+            }
+        }
+    }
+    out
+}
+
+/// Collects the folded quotes in nodes.
+///
+/// Inputs: the nodes, the quotes that are open, whether the nodes show, and
+/// the list, where each quote goes to its place. A quote that simplifying
+/// dropped has nothing to say.
+fn collect_quotes(nodes: &[Node], open: &OpenQuotes, is_visible: bool, quotes: &mut Vec<Quote>) {
+    for node in nodes {
+        let Node::Element(element) = node else {
+            continue;
+        };
+        let Some((level, place)) = quote_level(element).zip(quote_place(element)) else {
+            collect_quotes(&element.children, open, is_visible, quotes);
+            continue;
+        };
+        let inside = quoted_nodes(element);
+        let is_open = is_visible && open.has(place, level);
+        let text = Lines::of(&inside);
+        if quotes.len() <= place {
+            quotes.resize(place + 1, Quote::default());
+        }
+        quotes[place] = Quote { pictures: text.pictures, lines: text.done(), is_open };
+        collect_quotes(&inside, open, is_open, quotes);
+    }
+}
+
+/// Splits a plain-text mail where the reading view folds it.
+///
+/// Inputs: the text and whether the mail is a forward. Returns its parts.
+fn plain_parts(text: &str, is_forward: bool) -> Vec<PlainPart> {
+    let folding = plain_folding(text, is_forward);
+    let quotes = folding.quotes.iter().enumerate().map(|(place, &start)| (start, PartKind::Quote(place)));
+    let starts: Vec<(usize, PartKind)> =
+        folding.forward.map(|start| (start, PartKind::Forward)).into_iter().chain(quotes).collect();
+    let mut parts = Vec::with_capacity(starts.len() + 1);
+    let mut from = (0, PartKind::Own);
+    for next in starts.into_iter().chain([(text.len(), PartKind::Own)]) {
+        parts.push(PlainPart { lines: text[from.0..next.0].lines().map(quoted_line).collect(), kind: from.1 });
+        from = next;
+    }
+    parts
+}
+
+/// The folded quotes of a plain-text mail.
+///
+/// Inputs: its parts and the quotes that are open. Returns the quotes.
+fn plain_quotes(parts: &[PlainPart], open: &OpenQuotes) -> Vec<Quote> {
+    let mut quotes = Vec::new();
+    let mut around = None;
+    let mut is_visible = true;
+    for part in parts {
+        let (lines, depth) = compared_texts(&part.lines, around);
+        match part.kind {
+            PartKind::Own => {}
+            PartKind::Forward => around = Some(depth),
+            PartKind::Quote(place) => {
+                around = Some(depth);
+                is_visible &= open.has(place, place + 1);
+                quotes.push(Quote { lines, pictures: 0, is_open: is_visible });
+            }
+        }
+    }
+    quotes
 }
 
 /// A line of plain text with its quote marks counted and taken off.
@@ -268,6 +504,12 @@ fn quote_level(element: &Element) -> Option<usize> {
     (element.name == "details").then(|| element.attribute(LEVEL)?.parse().ok()).flatten()
 }
 
+/// The place of a folded quote among all of them; `None` for any other
+/// element.
+fn quote_place(element: &Element) -> Option<usize> {
+    element.attribute(NUMBER)?.parse().ok()
+}
+
 /// The children of a folded quote without the button that opens it and the
 /// rule some mail programs draw above the quote.
 fn quoted_nodes(quote: &Element) -> Vec<Node> {
@@ -279,48 +521,29 @@ fn quoted_nodes(quote: &Element) -> Vec<Node> {
     quote.children.iter().skip_while(is_frame).cloned().collect()
 }
 
-/// Whether a body has a quote that is not folded: the sender answers between
-/// the quoted lines, so the last quote, which nothing follows, stays too. A
-/// `<blockquote>` without the marks of a quote only indents text.
-fn has_open_quote(nodes: &[Node]) -> bool {
-    nodes.iter().any(|node| match node {
-        Node::Text(_) | Node::Placeholder(_) => false,
-        Node::Element(element) if quote_level(element).is_some() => false,
-        Node::Element(element) => {
-            let is_quote = element.name == "blockquote"
-                && (element.attribute("type") == Some("cite")
-                    || element.attribute("class").is_some_and(|classes| classes.contains("gmail_quote")));
-            (is_quote && !Lines::of(&element.children).done().is_empty()) || has_open_quote(&element.children)
-        }
-    })
-}
-
-/// Leaves out the quotes the conversation has and makes the others quotes.
+/// Leaves out the folded quotes that do not stay and makes the others, and a
+/// forwarded message, quotes.
 ///
-/// Inputs: the nodes, whether the outermost quotes stay in any case, and what
-/// the other messages say. Returns the nodes without folded quotes.
-fn settled(nodes: &[Node], keeps: bool, others: &[&OwnText]) -> Vec<Node> {
+/// Inputs: the nodes, and whether the folded quote at a place stays. Returns
+/// the nodes without folded quotes.
+fn settled(nodes: &[Node], stays: &dyn Fn(usize) -> bool) -> Vec<Node> {
     let mut out = Vec::with_capacity(nodes.len());
     for node in nodes {
         let Node::Element(element) = node else {
             out.push(node.clone());
             continue;
         };
-        let Some(level) = quote_level(element) else {
-            let children = settled(&element.children, keeps, others);
+        if quote_level(element).is_none() {
+            let children = settled(&element.children, stays);
             out.push(Node::Element(Element { children, ..element.clone() }));
             continue;
-        };
+        }
         let inside = quoted_nodes(element);
-        let text = Lines::of(&inside);
-        let pictures = text.pictures;
-        let lines = text.done();
-        let is_known = if lines.is_empty() { pictures == 0 } else { is_in_conversation(&lines, pictures, others) };
-        if level != FORWARD_LEVEL && !keeps && is_known {
-            deeper_quotes(&inside, others, &mut out);
+        if quote_place(element).is_some_and(|place| !stays(place)) {
+            deeper_quotes(&inside, stays, &mut out);
             continue;
         }
-        let children = settled(&inside, false, others);
+        let children = settled(&inside, stays);
         // A mail program that marks the quote itself needs no second mark.
         let name = if is_marked(&inside) { "section" } else { "blockquote" };
         out.push(Node::Element(Element { name: name.to_string(), attributes: Vec::new(), children }));
@@ -329,13 +552,13 @@ fn settled(nodes: &[Node], keeps: bool, others: &[&OwnText]) -> Vec<Node> {
 }
 
 /// Adds the quotes inside a left-out one that stay themselves.
-fn deeper_quotes(nodes: &[Node], others: &[&OwnText], out: &mut Vec<Node>) {
+fn deeper_quotes(nodes: &[Node], stays: &dyn Fn(usize) -> bool, out: &mut Vec<Node>) {
     for node in nodes {
         if let Node::Element(element) = node {
             if quote_level(element).is_some() {
-                out.extend(settled(std::slice::from_ref(node), false, others));
+                out.extend(settled(std::slice::from_ref(node), stays));
             } else {
-                deeper_quotes(&element.children, others, out);
+                deeper_quotes(&element.children, stays, out);
             }
         }
     }
@@ -456,26 +679,21 @@ fn compared_texts(lines: &[QuotedLine], around: Option<usize>) -> (Vec<String>, 
     (lines.iter().map(text).collect(), depth)
 }
 
-/// Leaves out the quotes of a plain-text mail that the conversation has.
+/// Leaves out the folded quotes of a plain-text mail that do not stay.
 ///
-/// Inputs: the parts of the mail and what the other messages say. Returns
-/// the lines that stay, with the quote depth they have then.
-fn settled_lines(parts: &[PlainPart], others: &[&OwnText]) -> Vec<QuotedLine> {
+/// Inputs: the parts of the mail, and whether the quote at a place stays.
+/// Returns the lines that are left, with the quote depth they have then.
+fn settled_lines(parts: &[PlainPart], stays: &dyn Fn(usize) -> bool) -> Vec<QuotedLine> {
     let mut out: Vec<QuotedLine> = Vec::new();
     let mut outer_depth = 0;
-    let mut keeps = false;
-    let mut around = None;
-    for (index, part) in parts.iter().enumerate() {
-        if index == 0 {
-            keeps = part.lines.iter().any(|line| line.depth > 0 && !line.text.trim().is_empty());
-            out.extend(part.lines.iter().cloned());
-            continue;
-        }
-        let (texts, depth) = compared_texts(&part.lines, around);
-        around = Some(depth);
-        let stays = part.is_forward || (keeps && index == 1);
-        if !stays && is_in_conversation(&texts, 0, others) {
-            continue;
+    for part in parts {
+        match part.kind {
+            PartKind::Own => {
+                out.extend(part.lines.iter().cloned());
+                continue;
+            }
+            PartKind::Quote(place) if !stays(place) => continue,
+            PartKind::Forward | PartKind::Quote(_) => {}
         }
         let shown: Vec<&QuotedLine> = part.lines.iter().filter(|line| !line.text.trim().is_empty()).collect();
         let base = shown.first().map_or(0, |line| line.depth);
