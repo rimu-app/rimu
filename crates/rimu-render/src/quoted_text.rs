@@ -7,12 +7,15 @@
 //! whole quote.
 //!
 //! The same text differs from mail to mail in its line breaks, quote marks,
-//! punctuation and links, so only words are compared: runs of letters and
-//! digits in lower case. A line with nothing but addresses is compared by
-//! them, and one with neither (a lone "?") counts as not found.
+//! and punctuation, so words are compared: runs of letters and digits in lower
+//! case, a number with its signs (`-1.5`, `$20`, `10:30`). The addresses in a
+//! line, shown or behind a link, must be in the other message too, without
+//! their tracking parameters. A line with neither (a lone "?") counts as not
+//! found, and so does a quote with more pictures than the message.
 
 use std::collections::HashSet;
 
+use crate::links::clean_link;
 use crate::quotes::{is_forward_phrase, starts_with_label, DATE_LABELS, FROM_LABELS, RECIPIENT_LABELS, SUBJECT_LABELS};
 
 /// The most lines the header block above a quoted message may take.
@@ -31,15 +34,18 @@ pub(crate) struct OwnText {
     words: String,
     /// The web addresses it shows or links to.
     addresses: HashSet<String>,
+    /// How many pictures it has.
+    pictures: usize,
 }
 
 impl OwnText {
     /// Reads a message's own text.
     ///
-    /// Inputs: its lines, and the addresses its links go to.
-    pub(crate) fn new(lines: &[String], links: impl IntoIterator<Item = String>) -> OwnText {
+    /// Inputs: its lines, with the address of each link after its text, and
+    /// how many pictures it has.
+    pub(crate) fn new(lines: &[String], pictures: usize) -> OwnText {
         let mut words = String::from(" ");
-        let mut addresses: HashSet<String> = links.into_iter().map(|link| plain_address(&link)).collect();
+        let mut addresses: HashSet<String> = HashSet::new();
         for line in lines {
             let line = Line::of(line);
             for word in line.words {
@@ -48,38 +54,47 @@ impl OwnText {
             }
             addresses.extend(line.addresses);
         }
-        OwnText { words, addresses }
+        OwnText { words, addresses, pictures }
     }
 
     /// Whether the message has every one of these lines, in their order.
     fn has(&self, lines: &[Line]) -> bool {
         let mut from = 0;
         lines.iter().all(|line| {
-            if line.words.is_empty() {
-                return !line.addresses.is_empty()
-                    && line.addresses.iter().all(|address| self.addresses.contains(address));
+            if !line.addresses.iter().all(|address| self.addresses.contains(address)) {
+                return false;
             }
-            let mut find = |words: &[String]| {
+            if line.words.is_empty() {
+                return !line.addresses.is_empty();
+            }
+            let find = |words: &[String]| {
                 let wanted = format!(" {} ", words.join(" "));
-                self.words[from..].find(&wanted).map(|at| from += at + wanted.len() - 1).is_some()
+                self.words[from..].find(&wanted).map(|at| (from + at, from + at + wanted.len() - 1))
             };
-            // The number of a list item is not part of the text of an HTML mail.
-            find(&line.words)
-                || (line.words.len() > 1 && line.words[0].chars().all(|c| c.is_ascii_digit()) && find(&line.words[1..]))
+            let mut found = find(&line.words);
+            if found.is_none() && line.is_numbered && line.words.len() > 1 {
+                // The number of a list item is not part of the text of an HTML
+                // mail. Where the message has another number, that one counts.
+                let has_number = |at: usize| self.words[..at].ends_with(|c: char| c.is_ascii_digit());
+                found = find(&line.words[1..]).filter(|&(at, _)| !has_number(at));
+            }
+            from = found.map_or(from, |(_, end)| end);
+            found.is_some()
         })
     }
 }
 
 /// Whether one of the other messages has all a quote says.
 ///
-/// Inputs: the lines of the quote, without the messages quoted inside it,
-/// and what the other messages say. The lines that introduce the quote are
+/// Inputs: the lines of the quote, without the messages quoted inside it and
+/// written as for [`OwnText::new`], how many pictures it has, and what the
+/// other messages say. The lines that introduce the quote are
 /// not compared. A quote without any words is not found.
-pub(crate) fn is_in_conversation(quote: &[String], others: &[&OwnText]) -> bool {
+pub(crate) fn is_in_conversation(quote: &[String], pictures: usize, others: &[&OwnText]) -> bool {
     let shown: Vec<&String> = quote.iter().filter(|line| !line.trim().is_empty()).collect();
     let lines: Vec<Line> =
         shown[introduction(&shown)..].iter().map(|line| Line::of(line)).filter(|line| !line.is_rule).collect();
-    !shown.is_empty() && others.iter().any(|other| other.has(&lines))
+    !shown.is_empty() && others.iter().any(|other| pictures <= other.pictures && other.has(&lines))
 }
 
 /// How many lines introduce a quoted message: "On … wrote:", or a header
@@ -120,6 +135,8 @@ struct Line {
     words: Vec<String>,
     /// The web addresses in it.
     addresses: Vec<String>,
+    /// Whether it starts like an item of a numbered list: `2. ` or `2) `.
+    is_numbered: bool,
     /// Whether it only draws something: a rule, a bullet, quote marks.
     is_rule: bool,
 }
@@ -127,16 +144,20 @@ struct Line {
 impl Line {
     /// Reads a line.
     fn of(text: &str) -> Line {
-        let mut line = Line::default();
+        let digits = text.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
+        let after = digits.trim_start_matches(|c: char| c.is_ascii_digit());
+        let is_numbered = after.len() < digits.len() && (after.starts_with(". ") || after.starts_with(") "));
+        let mut line = Line { is_numbered, ..Line::default() };
         let mut has_mark = false;
         for part in without_image_names(text).split_whitespace() {
             let at = address_start(part).unwrap_or(part.len());
             let (part, address) = part.split_at(at);
             line.addresses.extend((!address.is_empty()).then(|| plain_address(address)));
             let mut word = String::new();
-            for c in part.chars().filter(|c| !INVISIBLE.contains(c)) {
+            let part: Vec<char> = part.chars().filter(|c| !INVISIBLE.contains(c)).collect();
+            for (index, &c) in part.iter().enumerate() {
                 let stands_alone = is_unspaced(c) || is_picture(c);
-                if c.is_alphanumeric() && !stands_alone {
+                if (c.is_alphanumeric() && !stands_alone) || is_part_of_number(&part, index) {
                     word.extend(c.to_lowercase());
                     continue;
                 }
@@ -154,6 +175,23 @@ impl Line {
         }
         line.is_rule = line.words.is_empty() && line.addresses.is_empty() && !has_mark;
         line
+    }
+}
+
+/// Whether a sign belongs to the number next to it, whose value it changes:
+/// `1.5`, `10:30`, `-5`, `$20`, `20%`.
+///
+/// Inputs: the characters of a part of a line without spaces, and which one.
+fn is_part_of_number(part: &[char], index: usize) -> bool {
+    let is_digit = |at: Option<usize>| at.and_then(|at| part.get(at)).is_some_and(|c| c.is_numeric());
+    let (before, after) = (is_digit(index.checked_sub(1)), is_digit(Some(index + 1)));
+    match part[index] {
+        '.' | ',' | ':' | '/' | '\'' | '\u{2019}' => before && after,
+        '+' | '-' | '\u{2212}' | '<' | '\u{2264}' | '\u{2265}' => after,
+        '%' | '\u{2030}' => before,
+        '$' | '€' | '£' | '¥' => before || after,
+        // Any other sign is punctuation.
+        _ => false,
     }
 }
 
@@ -182,13 +220,29 @@ fn without_image_names(text: &str) -> String {
 /// Where a web address starts in a word, if it holds one.
 fn address_start(word: &str) -> Option<usize> {
     let lower = word.to_ascii_lowercase();
+    if lower.starts_with("tel:") {
+        return Some(0);
+    }
     ["http://", "https://", "mailto:", "www."].iter().filter_map(|start| lower.find(start)).min()
 }
 
-/// An address without what a sentence or a mail program puts around it.
+/// An address without its tracking parameters, its scheme, and what a
+/// sentence or a mail program puts around it.
 fn plain_address(address: &str) -> String {
     let trimmed = address.trim().trim_end_matches(['>', ')', ']', '.', ',', ';', ':', '!', '?', '"', '\'', '/', '*']);
-    trimmed.trim_start_matches("mailto:").to_string()
+    let cleaned = clean_link(trimmed).url;
+    let bare = ["https://", "http://", "mailto:"].iter().find_map(|scheme| cleaned.strip_prefix(scheme));
+    bare.unwrap_or(&cleaned).trim_end_matches('/').to_string()
+}
+
+/// Whether the text of a link shows where it goes, so that comparing the
+/// text compares the address.
+///
+/// Inputs: the text and the address.
+pub(crate) fn shows_address(text: &str, address: &str) -> bool {
+    let compared = |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace()).collect() };
+    let address = plain_address(address);
+    compared(text).contains(compared(address.trim_start_matches("tel:")).as_str())
 }
 
 /// Whether a character is written without spaces between words.
@@ -213,7 +267,7 @@ mod tests {
 
     /// Whether a message with this text has a quote.
     fn found(quote: &str, message: &str) -> bool {
-        is_in_conversation(&lines(quote), &[&OwnText::new(&lines(message), [])])
+        is_in_conversation(&lines(quote), 0, &[&OwnText::new(&lines(message), 0)])
     }
 
     #[test]
@@ -240,6 +294,35 @@ mod tests {
         assert!(found("The room is free.\n<https://x.example/room>", message));
         assert!(!found("The room is free.\nShall we meet on Monday?", message), "another order");
         assert!(!found("", message));
+    }
+
+    #[test]
+    fn a_changed_number_keeps_the_quote() {
+        assert!(!found("10 seats are available.", "8 seats are available."));
+        assert!(!found("10. seats", "8. seats"));
+        assert!(found("8 seats are available.", "8 seats are available."));
+        for (quoted, sent) in
+            [("$20", "€20"), ("-5", "5"), ("1", "1.5"), ("10:30", "10:45"), ("1.5", "1,5"), ("20%", "20"), ("+1", "1")]
+        {
+            assert!(!found(&format!("It is {quoted} now"), &format!("It is {sent} now")), "{quoted} for {sent}");
+        }
+        assert!(found("It is (20) now.", "It is 20, now"));
+    }
+
+    #[test]
+    fn a_changed_address_keeps_the_quote() {
+        let message = "The room link is https://meet.example/old?utm_source=a.";
+        assert!(!found("The room link is https://meet.example/new", message));
+        assert!(found("The room link is <http://meet.example/old/>", message));
+        assert!(shows_address("anna@fair.example", "mailto:anna@fair.example"));
+        assert!(!shows_address("https://meet.example/old", "https://meet.example/new"));
+    }
+
+    #[test]
+    fn a_picture_more_keeps_the_quote() {
+        let message = OwnText::new(&lines("Look"), 1);
+        assert!(is_in_conversation(&lines("Look"), 1, &[&message]));
+        assert!(!is_in_conversation(&lines("Look"), 2, &[&message]));
     }
 
     #[test]

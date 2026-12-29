@@ -20,7 +20,7 @@ use crate::draft_markdown::{
     nodes_to_markdown, unescape, CopyRules, ITALIC_CLASS, PLAIN_CLASS, PRE_CLASS, STRUCK_CLASS,
 };
 use crate::plain_markdown::{plain_to_markdown, QuotedLine};
-use crate::quoted_text::{introduction, is_in_conversation, OwnText};
+use crate::quoted_text::{introduction, is_in_conversation, shows_address, OwnText};
 use crate::quotes::{fold_html_with, plain_quotes, without_marks, Forwards, FORWARD_LEVEL, LINE_ELEMENTS};
 use crate::sanitize::sanitize_for_sending;
 use crate::simplify::{declarations, parse, simplify, write_nodes, Element, Node};
@@ -81,9 +81,9 @@ impl CopiedText {
         write_nodes(&keep_text_styles(nodes), &mut styled);
         let folded = fold_html_with(&simplify(&styled), is_forward, Forwards::Mark);
         let (nodes, _) = parse(&folded);
-        let mut own = Lines::default();
-        own.read(&nodes);
-        CopiedText { own: OwnText::new(&own.done(), links_in(&nodes)), body: Body::Html(nodes) }
+        let own = Lines::of(&nodes);
+        let pictures = own.pictures;
+        CopiedText { own: OwnText::new(&own.done(), pictures), body: Body::Html(nodes) }
     }
 
     /// Reads a plain-text mail.
@@ -107,7 +107,7 @@ impl CopiedText {
             .filter(|(index, part)| *index == 0 || part.is_forward)
             .flat_map(|(_, part)| part.lines.iter().map(|line| line.text.clone()))
             .collect();
-        CopiedText { own: OwnText::new(&own, []), body: Body::Plain(parts) }
+        CopiedText { own: OwnText::new(&own, 0), body: Body::Plain(parts) }
     }
 
     /// Writes the mail as Markdown.
@@ -166,15 +166,22 @@ fn keep_text_styles(nodes: Vec<Node>) -> Vec<Node> {
             *node = Node::Element(Element { name: "br".to_string(), ..Element::default() });
             continue;
         }
+        let keeps_space = styles.iter().any(|(property, value)| property == "white-space" && is_preformatted(value));
+        if keeps_space && element.name == "div" && is_indented_text(&element.children) {
+            element.name = "pre".to_string();
+        }
         element.children = keep_text_styles(std::mem::take(&mut element.children));
         for (property, value) in styles {
+            if property == "white-space" && value == "pre-line" {
+                without_indentation(&mut element.children);
+            }
             let class = match property.as_str() {
                 "font-style" if value.starts_with("italic") || value.starts_with("oblique") => ITALIC_CLASS,
                 "text-decoration" | "text-decoration-line" if value.contains("line-through") => STRUCK_CLASS,
                 "font-weight" if value == "normal" || value.parse::<u32>().is_ok_and(|weight| weight < 600) => {
                     PLAIN_CLASS
                 }
-                "white-space" if value.starts_with("pre") || value.starts_with("break-spaces") => PRE_CLASS,
+                "white-space" if is_preformatted(value.as_str()) || value == "pre-line" => PRE_CLASS,
                 // Other properties say nothing about the text itself.
                 _ => continue,
             };
@@ -182,6 +189,42 @@ fn keep_text_styles(nodes: Vec<Node>) -> Vec<Node> {
         }
     }
     nodes
+}
+
+/// Takes the spaces off the start of the lines of text among nodes, which
+/// `white-space: pre-line` does not show.
+fn without_indentation(nodes: &mut [Node]) {
+    for node in nodes {
+        if let Node::Text(text) = node {
+            let mut lines = text.split('\n');
+            let first = lines.next().unwrap_or_default().to_string();
+            *text = lines.fold(first, |text, line| text + "\n" + line.trim_start_matches([' ', '\t']));
+        }
+    }
+}
+
+/// Whether a value of `white-space` keeps line breaks and spaces.
+fn is_preformatted(value: &str) -> bool {
+    matches!(value, "pre" | "pre-wrap" | "break-spaces")
+}
+
+/// Whether nodes are nothing but text with indented lines, such as a piece of
+/// code: the block is then written as one, which keeps every space.
+fn is_indented_text(nodes: &[Node]) -> bool {
+    let is_plain = nodes.iter().all(|node| match node {
+        Node::Text(_) => true,
+        Node::Placeholder(_) => false,
+        Node::Element(element) => element.name == "br",
+    });
+    let text: String = nodes
+        .iter()
+        .map(|node| match node {
+            Node::Text(text) => unescape(text),
+            Node::Placeholder(_) | Node::Element(_) => "\n".to_string(),
+        })
+        .collect();
+    let is_indented = |line: &str| line.starts_with("  ") || line.starts_with('\t');
+    is_plain && text.lines().any(|line| is_indented(line) && !line.trim().is_empty())
 }
 
 /// Whether an element is a line with nothing on it, as mail programs write
@@ -255,9 +298,9 @@ fn settled(nodes: &[Node], keeps: bool, others: &[&OwnText]) -> Vec<Node> {
         };
         let inside = quoted_nodes(element);
         let text = Lines::of(&inside);
-        let has_picture = text.has_picture;
+        let pictures = text.pictures;
         let lines = text.done();
-        let is_known = if lines.is_empty() { !has_picture } else { is_in_conversation(&lines, others) };
+        let is_known = if lines.is_empty() { pictures == 0 } else { is_in_conversation(&lines, pictures, others) };
         if level != FORWARD_LEVEL && !keeps && is_known {
             deeper_quotes(&inside, others, &mut out);
             continue;
@@ -293,7 +336,20 @@ fn is_marked(nodes: &[Node]) -> bool {
     has_marked && introduction(&lines.iter().collect::<Vec<_>>()) == lines.len()
 }
 
-/// Collects the lines of text in nodes, without folded quotes.
+/// Stands before and after struck text when quotes are compared: text struck
+/// out in a quote is not what the other message says.
+const STRUCK_SIGN: &str = " \u{1f6ab} ";
+
+/// Whether the address of a link has to be compared: it goes to the web, to
+/// mail or to a phone, and its text does not show where.
+fn address_counts(link: &Element, href: &str) -> bool {
+    let lower = href.trim_start().to_ascii_lowercase();
+    let goes_out = ["http://", "https://", "mailto:", "tel:"].iter().any(|scheme| lower.starts_with(scheme));
+    goes_out && !shows_address(&Lines::of(&link.children).done().concat(), href)
+}
+
+/// Collects the lines of text in nodes, without folded quotes. The address of
+/// a link follows its text where [`address_counts`].
 #[derive(Debug, Default)]
 struct Lines {
     /// The lines so far; the last one may go on.
@@ -302,8 +358,8 @@ struct Lines {
     skips_marked: bool,
     /// Whether text was passed over.
     has_marked: bool,
-    /// Whether there is a picture.
-    has_picture: bool,
+    /// How many pictures there are.
+    pictures: usize,
 }
 
 impl Lines {
@@ -319,13 +375,7 @@ impl Lines {
     fn read(&mut self, nodes: &[Node]) {
         for node in nodes {
             match node {
-                Node::Text(text) => {
-                    let text = unescape(text);
-                    match self.lines.last_mut() {
-                        Some(line) => line.push_str(&text),
-                        None => self.lines.push(text),
-                    }
-                }
+                Node::Text(text) => self.add(&unescape(text)),
                 Node::Placeholder(_) => {}
                 Node::Element(element) if quote_level(element).is_some_and(|level| level != FORWARD_LEVEL) => {
                     self.lines.push(String::new());
@@ -335,13 +385,24 @@ impl Lines {
                     self.lines.push(String::new());
                 }
                 Node::Element(element) => {
-                    self.has_picture |= element.name == "img";
+                    self.pictures += usize::from(element.name == "img");
                     let name = element.name.as_str();
                     let breaks = LINE_ELEMENTS.contains(&name) || matches!(name, "br" | "hr" | "td" | "th" | "details");
                     if breaks {
                         self.lines.push(String::new());
                     }
+                    let is_struck = matches!(name, "s" | "strike" | "del")
+                        || element.attribute("class").is_some_and(|c| c.split_whitespace().any(|c| c == STRUCK_CLASS));
+                    if is_struck {
+                        self.add(STRUCK_SIGN);
+                    }
                     self.read(&element.children);
+                    if is_struck {
+                        self.add(STRUCK_SIGN);
+                    }
+                    if let Some(address) = element.attribute("href").filter(|href| address_counts(element, href)) {
+                        self.add(&format!(" {address} "));
+                    }
                     if breaks {
                         self.lines.push(String::new());
                     }
@@ -350,24 +411,18 @@ impl Lines {
         }
     }
 
+    /// Adds text to the line being read.
+    fn add(&mut self, text: &str) {
+        match self.lines.last_mut() {
+            Some(line) => line.push_str(text),
+            None => self.lines.push(text.to_string()),
+        }
+    }
+
     /// The lines that are not blank.
     fn done(self) -> Vec<String> {
         self.lines.into_iter().filter(|line| !line.trim().is_empty()).collect()
     }
-}
-
-/// The addresses the links in nodes go to, folded quotes aside.
-fn links_in(nodes: &[Node]) -> Vec<String> {
-    let mut links = Vec::new();
-    for node in nodes {
-        if let Node::Element(element) = node {
-            if quote_level(element).is_none_or(|level| level == FORWARD_LEVEL) {
-                links.extend(element.attribute("href").map(String::from));
-                links.extend(links_in(&element.children));
-            }
-        }
-    }
-    links
 }
 
 /// Leaves out the quotes of a plain-text mail that the conversation has.
@@ -386,7 +441,7 @@ fn settled_lines(parts: &[PlainPart], others: &[&OwnText]) -> Vec<QuotedLine> {
         }
         let texts: Vec<String> = part.lines.iter().map(|line| line.text.clone()).collect();
         let stays = part.is_forward || (keeps && index == 1);
-        if !stays && is_in_conversation(&texts, others) {
+        if !stays && is_in_conversation(&texts, 0, others) {
             continue;
         }
         let shown: Vec<&QuotedLine> = part.lines.iter().filter(|line| !line.text.trim().is_empty()).collect();

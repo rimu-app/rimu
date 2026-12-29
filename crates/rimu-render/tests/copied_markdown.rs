@@ -186,6 +186,31 @@ fn a_list_at_the_start_is_a_list_of_its_own() {
     }
 }
 
+#[test]
+fn a_table_keeps_its_caption() {
+    assert_eq!(
+        alone(
+            "<table border=\"1\"><caption>Draft estimate, <b>pending</b> approval</caption><tr><th>Item</th><th>Cost</th>\
+             </tr><tr><td>Paper</td><td>$900</td></tr></table>"
+        ),
+        "Draft estimate, **pending** approval\n\n| Item  | Cost |\n| ----- | ---- |\n| Paper | $900 |"
+    );
+}
+
+#[test]
+fn indentation_the_sender_kept_stays() {
+    let code = "```\nif ready:\n    send()\nsave()\n```";
+    assert_eq!(alone("<div style=\"white-space:pre-wrap\">if ready:\n    send()\nsave()</div>"), code);
+    assert_eq!(alone("<pre>if ready:\n    send()\nsave()</pre>"), code);
+    assert_eq!(
+        alone("<div style=\"white-space:pre-wrap\">if <b>ready</b>:\n    send()\nsave()</div>"),
+        "if **ready**:  \n\u{a0}\u{a0}\u{a0}\u{a0}send()  \nsave()"
+    );
+    assert_eq!(alone("<div style=\"white-space:pre-wrap\">one\ntwo  words</div>"), "one  \ntwo words");
+    assert_eq!(alone("<div style=\"white-space:pre-line\">one\n    two</div>"), "one  \ntwo");
+    assert_eq!(alone("<div>if ready:\n    send()\nsave()</div>"), "if ready: send() save()");
+}
+
 /// The first message of the conversation below, and the answer to it.
 const FIRST: &str =
     "<div dir=\"ltr\"><div>Hi Anna,</div><div><br></div><div>Shall we meet on Monday at ten? The room is \
@@ -255,6 +280,32 @@ fn a_quote_the_conversation_does_not_have_stays_a_quote() {
         "Monday is fine.\n\nOn Mon, 23 Nov 2026 at 10:05, Tomás Ruiz <t@fair.example> wrote:\n\n> Hi Anna,\n>\n\
          > Shall we meet on Monday at ten? The room is free.  \n> [Room](https://x.example/room)  \n> Tomás"
     );
+}
+
+/// What a quote says otherwise than the message is only there.
+#[test]
+fn a_changed_quote_stays() {
+    let quoting = |quote: &str| {
+        html(&format!(
+            "<div>Please confirm.</div><div class=\"gmail_quote\"><div class=\"gmail_attr\">On 5 Nov 2026, Alex wrote:</div>\
+             <blockquote class=\"gmail_quote\">{quote}</blockquote></div>"
+        ))
+    };
+    let sent = "<div>8 seats are available. <a href=\"https://meet.example/old?utm_source=x\">Join the meeting</a> or \
+                write to a@fair.example</div>";
+    let copy = |quote: &str| quoting(quote).to_markdown(&[&html(sent)], &options());
+    assert_eq!(copy(sent), "Please confirm.");
+    assert_eq!(
+        copy(&sent.replace("a@fair.example", "<a href=\"mailto:a@fair.example\">a@fair.example</a>")),
+        "Please confirm."
+    );
+    assert!(copy(&sent.replace("8 seats", "10 seats")).contains("> 10 seats"));
+    assert!(copy(&sent.replace("/old", "/new")).contains("(https://meet.example/new)"));
+    assert!(copy(&sent.replace("8 seats", "<s>8 seats</s>")).contains("> ~~8 seats~~"));
+
+    let text = plain("Please confirm.\n\nOn 5 Nov, Alex wrote:\n> The room link is https://meet.example/new");
+    let markdown = text.to_markdown(&[&plain("The room link is https://meet.example/old")], &options());
+    assert!(markdown.ends_with("> The room link is https://meet.example/new"), "{markdown}");
 }
 
 /// The words between quoted lines are the mail; nothing of it is lost.

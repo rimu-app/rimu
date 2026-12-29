@@ -406,8 +406,16 @@ impl Reader<'_> {
                     }
                     lines.join(CELL_BREAK).replace('|', "\\|")
                 });
-                self.blocks.push(pipe_table(&grid));
                 *self.images = found;
+                if self.place.copy.is_some() {
+                    for child in &element.children {
+                        if matches!(child, Node::Element(child) if child.name == "caption") {
+                            self.nodes(std::slice::from_ref(child), &style, keeps_space);
+                            self.end_paragraph();
+                        }
+                    }
+                }
+                self.blocks.push(pipe_table(&grid));
             }
             _ if PARAGRAPHS.contains(&name) => {
                 self.end_paragraph();
@@ -436,7 +444,14 @@ impl Reader<'_> {
                 self.add(Piece::Text(" ".to_string(), style.clone()));
             }
             let part = if self.place.copy.is_some() { clean_links_in(part) } else { part.to_string() };
-            let spaced: String = part.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
+            let mut spaced: String = part.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
+            let indent = spaced.len() - spaced.trim_start().len();
+            let starts_line = index > 0 || self.lines.last().is_none_or(Vec::is_empty);
+            if self.place.copy.is_some() && keeps_space && starts_line && indent > 1 && indent < spaced.len() {
+                // Only a no-break space is still there when Markdown is read.
+                let tabs = part.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 });
+                spaced = "\u{a0}".repeat(tabs.sum()) + spaced.trim_start();
+            }
             if !spaced.is_empty() {
                 self.add(Piece::Text(spaced, style.clone()));
             }
@@ -495,6 +510,7 @@ impl Reader<'_> {
     fn preformatted(&mut self, element: &Element) {
         let mut text = String::new();
         collect_text(&element.children, &mut text);
+        let text = if self.place.copy.is_some() { clean_links_in(&text) } else { text };
         let text = text.trim_matches('\n');
         if text.trim().is_empty() {
             return;
