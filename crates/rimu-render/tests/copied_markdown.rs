@@ -208,7 +208,51 @@ fn indentation_the_sender_kept_stays() {
     );
     assert_eq!(alone("<div style=\"white-space:pre-wrap\">one\ntwo  words</div>"), "one  \ntwo words");
     assert_eq!(alone("<div style=\"white-space:pre-line\">one\n    two</div>"), "one  \ntwo");
+    let bold = "if ready:  \n\u{a0}\u{a0}\u{a0}\u{a0}**send()**  \nsave()";
+    for call in [
+        "    <b>send()</b>",
+        "\t<b>send()</b>",
+        "<b>    send()</b>",
+        "  <b>  send()</b>",
+        "<span>    </span><b>send()</b>",
+    ] {
+        let body = format!("<div style=\"white-space:pre-wrap\">if ready:\n{call}\nsave()</div>");
+        assert_eq!(alone(&body), bold, "{call}");
+    }
+    assert_eq!(
+        alone("<div style=\"white-space:pre-wrap\">one <b>two</b>\n    <div>three</div></div>"),
+        "one **two**  \nthree"
+    );
     assert_eq!(alone("<div>if ready:\n    send()\nsave()</div>"), "if ready: send() save()");
+}
+
+/// Text that was struck out stays so where the lines are indented too.
+#[test]
+fn indented_text_that_is_struck_stays_struck() {
+    let struck = "~~Approved estimate:~~  \n\u{a0}\u{a0}\u{a0}\u{a0}~~$900~~";
+    let text = "Approved estimate:\n    $900";
+    for body in [
+        format!("<div style=\"white-space:pre-wrap;text-decoration:line-through\">{text}</div>"),
+        format!("<s><div style=\"white-space:pre-wrap\">{text}</div></s>"),
+        format!("<div style=\"text-decoration:line-through\"><div style=\"white-space:pre-wrap\">{text}</div></div>"),
+        format!("<pre><s>{text}</s></pre>"),
+        format!("<pre style=\"text-decoration:line-through\">{text}</pre>"),
+    ] {
+        assert_eq!(alone(&body), struck, "{body}");
+    }
+}
+
+/// Indented text in a cell does not make a table of data one for layout.
+#[test]
+fn a_table_with_indented_text_in_a_cell_stays_a_table() {
+    let cell = "<div style=\"white-space:pre-wrap\">Subtotal\n    $900</div>";
+    let markdown = alone(&format!(
+        "<table><caption>Estimate</caption><tr><th>Item</th><th>Cost</th></tr><tr><td>Paper</td><td>{cell}</td></tr>\
+         <tr><td>Ink</td><td>$15</td></tr></table>"
+    ));
+    assert!(markdown.starts_with("Estimate\n\n| Item"), "{markdown}");
+    assert!(markdown.contains("Subtotal<br>\u{a0}\u{a0}\u{a0}\u{a0}$900 |"), "{markdown}");
+    assert!(markdown.contains("| Ink"), "{markdown}");
 }
 
 /// The first message of the conversation below, and the answer to it.
@@ -302,6 +346,23 @@ fn a_changed_quote_stays() {
     assert!(copy(&sent.replace("8 seats", "10 seats")).contains("> 10 seats"));
     assert!(copy(&sent.replace("/old", "/new")).contains("(https://meet.example/new)"));
     assert!(copy(&sent.replace("8 seats", "<s>8 seats</s>")).contains("> ~~8 seats~~"));
+
+    let rooms = "<div><a href=\"https://meet.example/old\">Monday room</a></div>\
+                 <div><a href=\"https://meet.example/new\">Tuesday room</a></div>";
+    let swapped = quoting("<div><a href=\"https://meet.example/new\">Monday room</a></div>");
+    let markdown = swapped.to_markdown(&[&html(rooms)], &options());
+    assert!(markdown.contains("> [Monday room](https://meet.example/new)"), "{markdown}");
+    assert_eq!(quoting(rooms).to_markdown(&[&html(rooms)], &options()), "Please confirm.");
+
+    for (quote, stays) in [
+        ("> The limit is 10 seats.\n> 8 are taken", false),
+        ("> The limit is >10 seats.", true),
+        ("> The limit is 10 seats.\n> >8 are taken", true),
+    ] {
+        let text = plain(&format!("Please confirm.\n\nOn 5 Nov 2026, Alex wrote:\n{quote}"));
+        let markdown = text.to_markdown(&[&plain("The limit is 10 seats.\n8 are taken")], &options());
+        assert_eq!(markdown != "Please confirm.", stays, "{quote}: {markdown}");
+    }
 
     let text = plain("Please confirm.\n\nOn 5 Nov, Alex wrote:\n> The room link is https://meet.example/new");
     let markdown = text.to_markdown(&[&plain("The room link is https://meet.example/old")], &options());

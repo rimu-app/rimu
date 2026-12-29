@@ -8,12 +8,11 @@
 //!
 //! The same text differs from mail to mail in its line breaks, quote marks,
 //! and punctuation, so words are compared: runs of letters and digits in lower
-//! case, a number with its signs (`-1.5`, `$20`, `10:30`). The addresses in a
-//! line, shown or behind a link, must be in the other message too, without
-//! their tracking parameters. A line with neither (a lone "?") counts as not
+//! case, a number with its signs (`-1.5`, `$20`, `> 10`, `10:30`). The
+//! addresses in a line, shown or behind a link, must stand between the same
+//! words in the other message, without their tracking parameters. A line that
+//! has none may lack them, as plain text does. A line with neither (a lone "?") counts as not
 //! found, and so does a quote with more pictures than the message.
-
-use std::collections::HashSet;
 
 use crate::links::clean_link;
 use crate::quotes::{is_forward_phrase, starts_with_label, DATE_LABELS, FROM_LABELS, RECIPIENT_LABELS, SUBJECT_LABELS};
@@ -24,6 +23,13 @@ const HEADER_LINES: usize = 60;
 /// The most lines a "… wrote:" line may be wrapped over.
 const ATTRIBUTION_LINES: usize = 4;
 
+/// Signs that change what the number next to them says, also with a space
+/// between.
+const SIGNS: &[char] = &[
+    '<', '>', '=', '+', '%', '$', '€', '£', '¥', '\u{b1}', '\u{2030}', '\u{2212}', '\u{2248}', '\u{2260}', '\u{2264}',
+    '\u{2265}',
+];
+
 /// Characters inside words that show nothing.
 const INVISIBLE: &[char] = &['\u{ad}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'];
 
@@ -32,8 +38,9 @@ const INVISIBLE: &[char] = &['\u{ad}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{2
 pub(crate) struct OwnText {
     /// Its words, each with a space before it, and one at the end.
     words: String,
-    /// The web addresses it shows or links to.
-    addresses: HashSet<String>,
+    /// The web addresses it shows or links to, in order, each with the index
+    /// in `words` of the space it stands at.
+    addresses: Vec<(usize, String)>,
     /// How many pictures it has.
     pictures: usize,
 }
@@ -45,43 +52,95 @@ impl OwnText {
     /// how many pictures it has.
     pub(crate) fn new(lines: &[String], pictures: usize) -> OwnText {
         let mut words = String::from(" ");
-        let mut addresses: HashSet<String> = HashSet::new();
+        let mut addresses: Vec<(usize, String)> = Vec::new();
         for line in lines {
             let line = Line::of(line);
+            let at = words.len() - 1;
+            addresses.extend(line.addresses.into_iter().map(|(before, url)| (at + length(&line.words[..before]), url)));
             for word in line.words {
                 words.push_str(&word);
                 words.push(' ');
             }
-            addresses.extend(line.addresses);
         }
         OwnText { words, addresses, pictures }
     }
 
     /// Whether the message has every one of these lines, in their order.
     fn has(&self, lines: &[Line]) -> bool {
-        let mut from = 0;
+        let mut from = Place::default();
         lines.iter().all(|line| {
-            if !line.addresses.iter().all(|address| self.addresses.contains(address)) {
-                return false;
-            }
-            if line.words.is_empty() {
-                return !line.addresses.is_empty();
-            }
-            let find = |words: &[String]| {
-                let wanted = format!(" {} ", words.join(" "));
-                self.words[from..].find(&wanted).map(|at| (from + at, from + at + wanted.len() - 1))
-            };
-            let mut found = find(&line.words);
+            let mut found = self.find(&line.words, &line.addresses, from).map(|(_, end)| end);
             if found.is_none() && line.is_numbered && line.words.len() > 1 {
                 // The number of a list item is not part of the text of an HTML
                 // mail. Where the message has another number, that one counts.
                 let has_number = |at: usize| self.words[..at].ends_with(|c: char| c.is_ascii_digit());
-                found = find(&line.words[1..]).filter(|&(at, _)| !has_number(at));
+                let addresses: Vec<(usize, String)> =
+                    line.addresses.iter().map(|(before, url)| (before.saturating_sub(1), url.clone())).collect();
+                found = self
+                    .find(&line.words[1..], &addresses, from)
+                    .filter(|&(start, _)| !has_number(start))
+                    .map(|(_, end)| end);
             }
-            from = found.map_or(from, |(_, end)| end);
+            from = found.unwrap_or(from);
             found.is_some()
         })
     }
+
+    /// Looks for a line from a place on.
+    ///
+    /// Inputs: its words, its addresses, each with the number of words before
+    /// it, and the place. A line without words has to be right there. Returns
+    /// where it starts and the place after it.
+    fn find(&self, words: &[String], addresses: &[(usize, String)], from: Place) -> Option<(usize, Place)> {
+        if words.is_empty() {
+            let address = self.addresses_at(from.word, words, addresses, from.address)?;
+            return (!addresses.is_empty()).then_some((from.word, Place { address, ..from }));
+        }
+        let wanted = format!(" {} ", words.join(" "));
+        let mut search = from.word;
+        while let Some(start) = self.words[search..].find(&wanted).map(|at| search + at) {
+            if let Some(address) = self.addresses_at(start, words, addresses, from.address) {
+                return Some((start, Place { word: start + wanted.len() - 1, address }));
+            }
+            search = start + 1;
+        }
+        None
+    }
+
+    /// Whether the addresses of a line stand where its words were found.
+    ///
+    /// Inputs: where the words start, the words, their addresses, and the
+    /// first address that may count. Returns the first one after them.
+    fn addresses_at(
+        &self,
+        start: usize,
+        words: &[String],
+        addresses: &[(usize, String)],
+        first: usize,
+    ) -> Option<usize> {
+        let mut next = first;
+        for (before, url) in addresses {
+            let at = start + length(&words[..*before]);
+            next = next.max(self.addresses.partition_point(|(place, _)| *place < at));
+            let here = self.addresses[next..].iter().take_while(|(place, _)| *place == at);
+            next += here.map(|(_, own)| own).position(|own| own == url)? + 1;
+        }
+        Some(next)
+    }
+}
+
+/// How far a message was compared.
+#[derive(Debug, Clone, Copy, Default)]
+struct Place {
+    /// The index in [`OwnText::words`] of the space after the last word found.
+    word: usize,
+    /// The first of [`OwnText::addresses`] that was not found yet.
+    address: usize,
+}
+
+/// How long words are in [`OwnText::words`], each with a space.
+fn length(words: &[String]) -> usize {
+    words.iter().map(|word| word.len() + 1).sum()
 }
 
 /// Whether one of the other messages has all a quote says.
@@ -133,8 +192,8 @@ struct Line {
     /// Its words in lower case; a character of Chinese, Japanese or Korean,
     /// whose lines break anywhere, is a word of its own, as is an emoji.
     words: Vec<String>,
-    /// The web addresses in it.
-    addresses: Vec<String>,
+    /// The web addresses in it, each with the number of words before it.
+    addresses: Vec<(usize, String)>,
     /// Whether it starts like an item of a numbered list: `2. ` or `2) `.
     is_numbered: bool,
     /// Whether it only draws something: a rule, a bullet, quote marks.
@@ -149,10 +208,16 @@ impl Line {
         let is_numbered = after.len() < digits.len() && (after.starts_with(". ") || after.starts_with(") "));
         let mut line = Line { is_numbered, ..Line::default() };
         let mut has_mark = false;
-        for part in without_image_names(text).split_whitespace() {
+        let text = without_image_names(text);
+        // Quote marks stand apart from the text; `>10` says more than `10`.
+        let starts = |part: &&str| part.chars().all(|c| c == '>');
+        for part in text.split_whitespace().skip_while(starts) {
+            if part.chars().count() <= 2 && part.chars().all(|c| SIGNS.contains(&c)) {
+                line.words.push(part.to_string());
+                continue;
+            }
             let at = address_start(part).unwrap_or(part.len());
             let (part, address) = part.split_at(at);
-            line.addresses.extend((!address.is_empty()).then(|| plain_address(address)));
             let mut word = String::new();
             let part: Vec<char> = part.chars().filter(|c| !INVISIBLE.contains(c)).collect();
             for (index, &c) in part.iter().enumerate() {
@@ -172,6 +237,7 @@ impl Line {
             if !word.is_empty() {
                 line.words.push(word);
             }
+            line.addresses.extend((!address.is_empty()).then(|| (line.words.len(), plain_address(address))));
         }
         line.is_rule = line.words.is_empty() && line.addresses.is_empty() && !has_mark;
         line
@@ -187,9 +253,8 @@ fn is_part_of_number(part: &[char], index: usize) -> bool {
     let (before, after) = (is_digit(index.checked_sub(1)), is_digit(Some(index + 1)));
     match part[index] {
         '.' | ',' | ':' | '/' | '\'' | '\u{2019}' => before && after,
-        '+' | '-' | '\u{2212}' | '<' | '\u{2264}' | '\u{2265}' => after,
-        '%' | '\u{2030}' => before,
-        '$' | '€' | '£' | '¥' => before || after,
+        '-' | '~' | '#' => after,
+        c if SIGNS.contains(&c) => before || after,
         // Any other sign is punctuation.
         _ => false,
     }
@@ -307,6 +372,17 @@ mod tests {
             assert!(!found(&format!("It is {quoted} now"), &format!("It is {sent} now")), "{quoted} for {sent}");
         }
         assert!(found("It is (20) now.", "It is 20, now"));
+        for sign in ["<", ">", "\u{2264}", "\u{2265}", "=", "~", "\u{b1}", "+", "$"] {
+            for signed in [format!("{sign}10"), format!("{sign} 10")] {
+                let quote = format!("The limit is {signed} seats.");
+                assert!(sign == "~" && signed.contains(' ') || !found(&quote, "The limit is 10 seats."), "{signed}");
+                assert!(found(&quote, &quote), "{signed}");
+            }
+        }
+        assert!(
+            found("> The limit is 10 seats.\n> > 8 are taken", "The limit is 10 seats.\n8 are taken"),
+            "quote marks"
+        );
     }
 
     #[test]
@@ -314,6 +390,20 @@ mod tests {
         let message = "The room link is https://meet.example/old?utm_source=a.";
         assert!(!found("The room link is https://meet.example/new", message));
         assert!(found("The room link is <http://meet.example/old/>", message));
+        let rooms =
+            "Monday room https://meet.example/old\nTuesday room https://meet.example/new\nRoom https://a.example\n\
+                     Room https://b.example or https://c.example";
+        assert!(found(rooms, rooms));
+        assert!(found("Tuesday room\n<https://meet.example/new>\nRoom https://b.example", rooms));
+        assert!(found("Monday room\nTuesday room", rooms), "plain text without the addresses");
+        for changed in [
+            "Monday room https://meet.example/new",
+            "Monday room\n<https://meet.example/new>\nTuesday room",
+            "Room https://c.example or https://b.example",
+            "https://meet.example/new Tuesday room",
+        ] {
+            assert!(!found(changed, rooms), "{changed}");
+        }
         assert!(shows_address("anna@fair.example", "mailto:anna@fair.example"));
         assert!(!shows_address("https://meet.example/old", "https://meet.example/new"));
     }

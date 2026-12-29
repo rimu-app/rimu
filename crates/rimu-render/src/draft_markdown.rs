@@ -124,6 +124,9 @@ pub(crate) const PLAIN_CLASS: &str = "rimu-copy-n";
 /// The class of an element whose own style keeps its line breaks.
 pub(crate) const PRE_CLASS: &str = "rimu-copy-w";
 
+/// The class of an element that is nothing but text with indented lines.
+pub(crate) const INDENTED_CLASS: &str = "rimu-copy-p";
+
 /// What is different when received mail is written for the clipboard.
 pub(crate) struct CopyRules<'a> {
     /// How many levels the headings go down.
@@ -360,6 +363,7 @@ impl Reader<'_> {
             }
             return;
         }
+        let is_indented = self.place.copy.is_some() && has_class(element, INDENTED_CLASS);
         match name {
             "br" => self.lines.push(Vec::new()),
             "hr" => {
@@ -367,12 +371,19 @@ impl Reader<'_> {
                 self.blocks.push("---".to_string());
             }
             "img" => self.image(element, &style),
-            "pre" if self.place.copy.is_some() && self.place.in_cell => {
+            // A code block shows neither what is struck out nor a link.
+            "pre"
+                if self.place.copy.is_some()
+                    && (self.place.in_cell
+                        || style.strike
+                        || style.link.is_some()
+                        || has_struck_text(&element.children)) =>
+            {
                 self.end_paragraph();
                 self.nodes(&element.children, &style, true);
                 self.end_paragraph();
             }
-            "pre" => {
+            _ if name == "pre" || (is_indented && !self.place.in_cell && style == Style::default()) => {
                 self.end_paragraph();
                 self.preformatted(element);
             }
@@ -445,12 +456,16 @@ impl Reader<'_> {
             }
             let part = if self.place.copy.is_some() { clean_links_in(part) } else { part.to_string() };
             let mut spaced: String = part.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
-            let indent = spaced.len() - spaced.trim_start().len();
-            let starts_line = index > 0 || self.lines.last().is_none_or(Vec::is_empty);
-            if self.place.copy.is_some() && keeps_space && starts_line && indent > 1 && indent < spaced.len() {
-                // Only a no-break space is still there when Markdown is read.
-                let tabs = part.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 });
-                spaced = "\u{a0}".repeat(tabs.sum()) + spaced.trim_start();
+            let line = self.lines.last().map_or(&[][..], Vec::as_slice);
+            if self.place.copy.is_some() && keeps_space && is_blank(line) {
+                let space = || part.chars().take_while(|c| c.is_whitespace());
+                let width: usize = space().map(|c| if c == '\t' { 4 } else { 1 }).sum();
+                if width > 1 || (width > 0 && !line.is_empty()) {
+                    // Only a no-break space is still there when Markdown is
+                    // read; a mark next to one is not, so it has no style.
+                    self.add(Piece::Text("\u{a0}".repeat(width), Style::default()));
+                    spaced = spaced.trim_start().to_string();
+                }
             }
             if !spaced.is_empty() {
                 self.add(Piece::Text(spaced, style.clone()));
@@ -569,10 +584,12 @@ impl Reader<'_> {
         items.join("\n")
     }
 
-    /// Ends the line being read, unless nothing is on it.
+    /// Ends the line being read, unless nothing is on it: spaces before a
+    /// block are not part of its first line.
     fn end_line(&mut self) {
-        if self.lines.last().is_some_and(|line| !is_blank(line)) {
-            self.lines.push(Vec::new());
+        match self.lines.last_mut() {
+            Some(line) if is_blank(line) => line.clear(),
+            Some(_) | None => self.lines.push(Vec::new()),
         }
     }
 
@@ -739,6 +756,23 @@ fn styled(element: &Element, around: &Style, keeps_space: bool, copies: bool) ->
     (style, keeps_space)
 }
 
+/// Whether an element has a class.
+fn has_class(element: &Element, class: &str) -> bool {
+    element.attribute("class").is_some_and(|classes| classes.split_ascii_whitespace().any(|own| own == class))
+}
+
+/// Whether some of the text in nodes is struck out.
+fn has_struck_text(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Text(_) | Node::Placeholder(_) => false,
+        Node::Element(element) => {
+            matches!(element.name.as_str(), "s" | "strike" | "del")
+                || has_class(element, STRUCK_CLASS)
+                || has_struck_text(&element.children)
+        }
+    })
+}
+
 /// The level of a heading element, `None` for any other.
 fn heading_level(name: &str) -> Option<usize> {
     ["h1", "h2", "h3", "h4", "h5", "h6"].iter().position(|heading| *heading == name).map(|index| index + 1)
@@ -787,7 +821,7 @@ fn destination(url: &str) -> String {
 /// Whether a line shows nothing.
 fn is_blank(line: &[Piece]) -> bool {
     line.iter().all(|piece| match piece {
-        Piece::Text(text, _) => text.chars().all(|c| c == ' ' || matches!(c, '\u{200b}' | '\u{feff}')),
+        Piece::Text(text, _) => text.chars().all(|c| matches!(c, ' ' | '\u{a0}' | '\u{200b}' | '\u{feff}')),
         Piece::Image(..) => false,
     })
 }

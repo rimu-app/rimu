@@ -17,7 +17,7 @@
 //!   left.
 
 use crate::draft_markdown::{
-    nodes_to_markdown, unescape, CopyRules, ITALIC_CLASS, PLAIN_CLASS, PRE_CLASS, STRUCK_CLASS,
+    nodes_to_markdown, unescape, CopyRules, INDENTED_CLASS, ITALIC_CLASS, PLAIN_CLASS, PRE_CLASS, STRUCK_CLASS,
 };
 use crate::plain_markdown::{plain_to_markdown, QuotedLine};
 use crate::quoted_text::{introduction, is_in_conversation, shows_address, OwnText};
@@ -105,7 +105,7 @@ impl CopiedText {
             .iter()
             .enumerate()
             .filter(|(index, part)| *index == 0 || part.is_forward)
-            .flat_map(|(_, part)| part.lines.iter().map(|line| line.text.clone()))
+            .flat_map(|(_, part)| compared_texts(&part.lines, None).0)
             .collect();
         CopiedText { own: OwnText::new(&own, 0), body: Body::Plain(parts) }
     }
@@ -161,6 +161,11 @@ fn keep_text_styles(nodes: Vec<Node>) -> Vec<Node> {
         let Node::Element(element) = node else {
             continue;
         };
+        if let Some(space) = only_space(element) {
+            // Simplifying drops an element that shows nothing.
+            *node = Node::Text(space);
+            continue;
+        }
         let styles = element.attribute("style").map(declarations).unwrap_or_default();
         if is_empty_line(element) && !styles.iter().any(|(property, _)| property == "display") {
             *node = Node::Element(Element { name: "br".to_string(), ..Element::default() });
@@ -168,7 +173,7 @@ fn keep_text_styles(nodes: Vec<Node>) -> Vec<Node> {
         }
         let keeps_space = styles.iter().any(|(property, value)| property == "white-space" && is_preformatted(value));
         if keeps_space && element.name == "div" && is_indented_text(&element.children) {
-            element.name = "pre".to_string();
+            element.add_class(INDENTED_CLASS);
         }
         element.children = keep_text_styles(std::mem::take(&mut element.children));
         for (property, value) in styles {
@@ -191,6 +196,16 @@ fn keep_text_styles(nodes: Vec<Node>) -> Vec<Node> {
     nodes
 }
 
+/// The white space in an inline element that holds nothing else, as code
+/// colouring puts around the indentation of a line.
+fn only_space(element: &Element) -> Option<String> {
+    let is_inline = matches!(element.name.as_str(), "span" | "font" | "b" | "strong" | "i" | "em");
+    match element.children.as_slice() {
+        [Node::Text(text)] if is_inline && !text.is_empty() && unescape(text).trim().is_empty() => Some(text.clone()),
+        _ => None,
+    }
+}
+
 /// Takes the spaces off the start of the lines of text among nodes, which
 /// `white-space: pre-line` does not show.
 fn without_indentation(nodes: &mut [Node]) {
@@ -209,7 +224,7 @@ fn is_preformatted(value: &str) -> bool {
 }
 
 /// Whether nodes are nothing but text with indented lines, such as a piece of
-/// code: the block is then written as one, which keeps every space.
+/// code: the block is then written as one where that loses nothing.
 fn is_indented_text(nodes: &[Node]) -> bool {
     let is_plain = nodes.iter().all(|node| match node {
         Node::Text(_) => true,
@@ -425,6 +440,22 @@ impl Lines {
     }
 }
 
+/// The lines of a part of a plain-text mail for comparing. A `>` in front of
+/// a number, taken for a quote mark, may be a sign of the number instead.
+///
+/// Inputs: the lines, and how deep the part around them is, if there is one.
+/// Returns the texts and how deep the part is itself.
+fn compared_texts(lines: &[QuotedLine], around: Option<usize>) -> (Vec<String>, usize) {
+    let shown: Vec<&QuotedLine> = lines.iter().filter(|line| !line.text.trim().is_empty()).collect();
+    let before = introduction(&shown.iter().map(|line| &line.text).collect::<Vec<_>>());
+    let depth = shown[before..].iter().map(|line| line.depth).min().unwrap_or(0);
+    // Without a line that says who wrote it, a deeper part may be no quote.
+    let base = around.filter(|_| before == 0).map_or(depth, |around| around.min(depth));
+    let is_signed = |line: &QuotedLine| line.depth > base && line.text.starts_with(|c: char| c.is_ascii_digit());
+    let text = |line: &QuotedLine| if is_signed(line) { format!(">{}", line.text) } else { line.text.clone() };
+    (lines.iter().map(text).collect(), depth)
+}
+
 /// Leaves out the quotes of a plain-text mail that the conversation has.
 ///
 /// Inputs: the parts of the mail and what the other messages say. Returns
@@ -433,13 +464,15 @@ fn settled_lines(parts: &[PlainPart], others: &[&OwnText]) -> Vec<QuotedLine> {
     let mut out: Vec<QuotedLine> = Vec::new();
     let mut outer_depth = 0;
     let mut keeps = false;
+    let mut around = None;
     for (index, part) in parts.iter().enumerate() {
         if index == 0 {
             keeps = part.lines.iter().any(|line| line.depth > 0 && !line.text.trim().is_empty());
             out.extend(part.lines.iter().cloned());
             continue;
         }
-        let texts: Vec<String> = part.lines.iter().map(|line| line.text.clone()).collect();
+        let (texts, depth) = compared_texts(&part.lines, around);
+        around = Some(depth);
         let stays = part.is_forward || (keeps && index == 1);
         if !stays && is_in_conversation(&texts, 0, others) {
             continue;
