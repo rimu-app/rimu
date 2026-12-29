@@ -1,9 +1,9 @@
 //! Whether a Chinese text is in Traditional or Simplified script.
 //!
-//! No list of characters is kept here: the national character sets say it.
-//! GB 2312 is the set of Simplified Chinese and Big5 that of Traditional
-//! Chinese, and each puts its everyday characters into a first level. A
-//! character that both scripts share, such as `人` or `后`, is in both sets.
+//! The national character sets say it: GB 2312 is the set of Simplified
+//! Chinese and Big5 that of Traditional Chinese, and each puts its everyday
+//! characters into a first level. A character that both scripts share, such
+//! as `人` or `后`, is in both sets. Two short lists name where they mislead.
 
 use encoding_rs::{Encoding, BIG5, GBK};
 
@@ -15,6 +15,17 @@ const GB2312_CHARACTERS: std::ops::RangeInclusive<u8> = 0xB0..=0xF7;
 const GB2312_TRAIL: u8 = 0xA1;
 /// The lead bytes of the first level of Big5 (5401 characters).
 const BIG5_FIRST_LEVEL: std::ops::RangeInclusive<u8> = 0xA4..=0xC6;
+/// The lead bytes of its second level. Hong Kong's additions, with some
+/// Simplified characters, come after it and do not count.
+const BIG5_SECOND_LEVEL: std::ops::RangeInclusive<u8> = 0xC9..=0xF9;
+
+/// Simplified characters that Big5 has too, as rare ones of its second level.
+/// The others of GB 2312's first level that are there, such as `椿` or `沏`,
+/// are the same in both scripts.
+const SIMPLIFIED_IN_BIG5: &str = "万与价优体党厂吨圣复宁岭庄异怀怜惊扰据机极构柜气洁确离种网羡肮胜苹茧蚕蜡触赶适";
+
+/// Characters both scripts use, mostly in names, that GB 2312 lacks.
+const SHARED_OUTSIDE_GB2312: &str = "佺堉塽奭巉帟惇昤晅晞枓棻沘沬洸浥湲潟濩炤焜煆玥珪珮琯璘璟璿甦瞭祇祐脩釭";
 
 /// A script of Chinese.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,11 +60,14 @@ fn script_of(character: char) -> Option<Script> {
     let gb2312 = two_bytes(character, GBK)
         .filter(|[lead, trail]| GB2312_CHARACTERS.contains(lead) && *trail >= GB2312_TRAIL)
         .map(|[lead, _]| GB2312_FIRST_LEVEL.contains(&lead));
-    let is_everyday_big5 = two_bytes(character, BIG5).is_some_and(|[lead, _]| BIG5_FIRST_LEVEL.contains(&lead));
-    match (gb2312, is_everyday_big5) {
-        (None, true) => Some(Script::Traditional),
-        (Some(true), false) => Some(Script::Simplified),
-        (Some(_), true) | (Some(false), false) | (None, false) => None,
+    let big5 = two_bytes(character, BIG5)
+        .filter(|[lead, _]| BIG5_FIRST_LEVEL.contains(lead) || BIG5_SECOND_LEVEL.contains(lead))
+        .map(|[lead, _]| BIG5_FIRST_LEVEL.contains(&lead));
+    match (gb2312, big5) {
+        (None, Some(true)) if !SHARED_OUTSIDE_GB2312.contains(character) => Some(Script::Traditional),
+        (Some(true), None) => Some(Script::Simplified),
+        (Some(true), Some(false)) if SIMPLIFIED_IN_BIG5.contains(character) => Some(Script::Simplified),
+        (Some(_) | None, Some(_) | None) => None,
     }
 }
 
@@ -96,8 +110,25 @@ mod tests {
     }
 
     #[test]
+    fn every_listed_character_is_where_its_list_is_for() {
+        for character in SIMPLIFIED_IN_BIG5.chars() {
+            assert_eq!(script_of(character), Some(Script::Simplified), "{character}");
+            let lead = two_bytes(character, BIG5).map(|[lead, _]| lead);
+            assert!(lead.is_some_and(|lead| BIG5_SECOND_LEVEL.contains(&lead)), "{character} needs no entry");
+        }
+        for character in SHARED_OUTSIDE_GB2312.chars() {
+            let [lead, _] = two_bytes(character, BIG5).unwrap();
+            assert!(BIG5_FIRST_LEVEL.contains(&lead), "{character} needs no entry");
+            let is_gb2312 = two_bytes(character, GBK)
+                .is_some_and(|[lead, trail]| GB2312_CHARACTERS.contains(&lead) && trail >= GB2312_TRAIL);
+            assert!(!is_gb2312, "{character} needs no entry");
+        }
+    }
+
+    #[test]
     fn a_character_of_both_scripts_or_none_tells_nothing() {
-        for character in "人你我的在有好明天下午后後里台面只a1、。あア한".chars() {
+        for character in "人你我的在有好明天下午后後里台面只椿沏涂栖玥璟瞭a1、。あア한".chars()
+        {
             assert_eq!(script_of(character), None, "{character}");
         }
     }
