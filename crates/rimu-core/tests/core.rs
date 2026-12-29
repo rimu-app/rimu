@@ -409,6 +409,17 @@ Content-Type: multipart/alternative; boundary=B\r\n\r\n\
 }
 
 #[test]
+fn html_mail_whose_head_is_never_closed_has_its_text() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = "Message-ID: <open-head@x>\r\nSubject: Notice\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<html><head><meta charset=utf-8><body><div>親愛的客戶：閣下的服務計劃期限即將屆滿。</div></body></html>\r\n";
+    let notice = core.ingest(&at(inbox, 60, Flags::default()), mail.as_bytes()).unwrap();
+    assert!(core.message_text(notice.doc_id).unwrap().body.contains("親愛的客戶"));
+    let row = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Notice").unwrap();
+    assert!(row.preview.contains("親愛的客戶"), "{}", row.preview);
+}
+
+#[test]
 fn a_simplified_render_drops_the_layout_and_keeps_what_was_found() {
     let (_dir, core, inbox, ..) = fixture();
     let html_mail = "Message-ID: <s@x>\r\nSubject: Digest\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\

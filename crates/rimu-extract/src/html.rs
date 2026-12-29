@@ -3,8 +3,9 @@
 use crate::meta_charset::decode_by_meta_charset;
 use crate::text::decode_bytes;
 
-/// Tags whose entire content is dropped.
-const SKIPPED: [&str; 4] = ["script", "style", "head", "noscript"];
+/// Tags whose entire content is dropped. The head is not one: its end tag may
+/// be missing, so what never shows in it is dropped tag by tag.
+const SKIPPED: [&str; 4] = ["script", "style", "title", "noscript"];
 /// Tags that start a new line.
 const BLOCK: [&str; 22] = [
     "p",
@@ -34,7 +35,7 @@ const BLOCK: [&str; 22] = [
 /// Convert HTML bytes into plain text.
 ///
 /// Behavior: decodes the charset (the one the document names in its `<meta>`
-/// tag, else a guess), drops comments, scripts, styles and the head,
+/// tag, else a guess), drops comments, scripts, styles and the title,
 /// turns block-level tags into line breaks and table cells into spaces, and
 /// decodes character entities.
 /// Inputs: raw HTML bytes. Returns the text (not yet whitespace-normalized).
@@ -183,6 +184,18 @@ mod tests {
     #[test]
     fn entities() {
         assert_eq!(decode_entities("a &amp; b &foo; &#65;&#x42; & c"), "a & b &foo; AB & c");
+    }
+
+    #[test]
+    fn a_head_without_an_end_tag_ends_where_the_body_starts() {
+        let head = "<head><meta charset=utf-8><title>Notice</title><style>p { margin: 0 }</style>";
+        assert_eq!(html_to_text(&format!("<html>{head}<body lang=ZH-TW>您好</body></html>")).trim(), "您好");
+        assert_eq!(html_to_text(&format!("<html>{head}</head><body>Hello</body></html>")).trim(), "Hello");
+        // Neither an end tag nor a body: only what never shows is dropped.
+        assert_eq!(html_to_text(&format!("<html>{head}<p>Hello</p></html>")).trim(), "Hello");
+        // Another tag that starts the same way is not the body.
+        assert_eq!(html_to_text("<head><title>Notice</title></head><bodyguard>Hello").trim(), "Hello");
+        assert_eq!(html_to_text("<header>Hello</header>").trim(), "Hello");
     }
 
     #[test]
