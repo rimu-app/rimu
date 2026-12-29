@@ -390,6 +390,12 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         model.palette.query = "zzq"
         XCTAssertTrue(model.palette.results.isEmpty)
         XCTAssertNil(PaletteMatcher.score("ab", in: "ba"))
+        // A word that starts with the query counts wherever it stands in the title.
+        XCTAssertEqual(
+            PaletteMatcher.score("markd", in: "Copy Message as Markdown"),
+            PaletteMatcher.score("markd", in: "Copy Conversation as Markdown"))
+        XCTAssertGreaterThan(
+            PaletteMatcher.score("markd", in: "Copy Message as Markdown") ?? 0, PaletteMatcher.score("markd", in: "Mark as Unread") ?? 0)
         XCTAssertGreaterThan(PaletteMatcher.score("tr", in: "Trash") ?? 0, PaletteMatcher.score("tr", in: "Go to Starred") ?? 0)
 
         model.palette.query = "arch"
