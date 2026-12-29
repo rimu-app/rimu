@@ -292,6 +292,34 @@ final class MarkdownEditorStylingTests: XCTestCase {
         }
     }
 
+    /// An inner list that was written before its outer line arrives is
+    /// indented to that line's text then, in one edit with it.
+    func testAnInnerListArrivesBeforeItsOuterLine() throws {
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "@\n#\nBye")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            try putInList(textView, "\t◦\tInner\n\t◦\tSecond", formats: [.decimal, .circle], at: "#")
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, "@\n\n   - Inner\n   - Second\n\nBye")
+            textView.insertText("s", replacementRange: NSRange(location: (textView.string as NSString).range(of: "\n\nBye").location, length: 0))
+            XCTAssertEqual(draft.text, textView.string, "written lines are left alone")
+
+            try putInList(textView, "\t10.\tOuter")
+            let markdown: String = "10. Outer\n\n    - Inner\n    - Seconds\n\nBye"
+            XCTAssertEqual(draft.text, markdown)
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, markdown)
+            textView.undoManager?.undo()
+            XCTAssertEqual(draft.text, markdown)
+            textView.undoManager?.redo()
+            XCTAssertEqual(textView.string, markdown)
+            XCTAssertEqual(draft.text, markdown)
+        }
+    }
+
     /// After Undo, two items are joined into one line: the start inside the
     /// line is text, and the draft goes on following the editor.
     func testItemsAreJoinedAfterUndo() throws {

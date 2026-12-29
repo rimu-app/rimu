@@ -14,10 +14,22 @@ extension NSAttributedString.Key {
 
 /// The start of a rich text list's line, up to its text.
 private struct MarkdownListStart: Hashable {
-    /// The start as it was put in.
+    /// The start as it was put in, or as it was written without its outer line.
     let original: String
     /// The lists the line is in, the outermost first: whether each is numbered.
     let levels: [Bool]
+    /// Whether it is Markdown already, and only waits for its outer line to be indented to.
+    let isWritten: Bool
+}
+
+/// A change that makes rich text lists Markdown.
+private struct ListEdit {
+    /// What to replace; empty to insert there.
+    let range: NSRange
+    /// What to put there.
+    let markdown: String
+    /// For a marker whose outer line is missing: what to note on it.
+    var note: MarkdownListStart?
 }
 
 extension MarkdownEditor.Coordinator {
@@ -28,7 +40,7 @@ extension MarkdownEditor.Coordinator {
     /// - Parameter textView: The text view.
     /// - Returns: The Markdown.
     func markdown(of textView: NSTextView) -> String {
-        let edits: [(range: NSRange, markdown: String)] = listEdits(in: textView)
+        let edits: [ListEdit] = listEdits(in: textView)
         guard !edits.isEmpty else {
             return textView.string
         }
@@ -41,7 +53,7 @@ extension MarkdownEditor.Coordinator {
     ///   - text: The text.
     ///   - edits: The ranges, in text order, and what to put there.
     /// - Returns: The new text.
-    private static func text(_ text: String, with edits: [(range: NSRange, markdown: String)]) -> String {
+    private static func text(_ text: String, with edits: [ListEdit]) -> String {
         let result: NSMutableString = NSMutableString(string: text)
         for edit in edits.reversed() {
             result.replaceCharacters(in: edit.range, with: edit.markdown)
@@ -73,7 +85,7 @@ extension MarkdownEditor.Coordinator {
             if let start = markers.next(text.substring(with: line), levels: levels) {
                 let range: NSRange = NSRange(location: line.location, length: start.length)
                 storage.addAttribute(
-                    .markdownListStart, value: MarkdownListStart(original: text.substring(with: range), levels: levels),
+                    .markdownListStart, value: MarkdownListStart(original: text.substring(with: range), levels: levels, isWritten: false),
                     range: range)
             }
         }
@@ -99,7 +111,7 @@ extension MarkdownEditor.Coordinator {
     ///
     /// - Parameter textView: The text view.
     func writeListStarts(in textView: NSTextView) {
-        let edits: [(range: NSRange, markdown: String)] = listEdits(in: textView)
+        let edits: [ListEdit] = listEdits(in: textView)
         guard let storage = textView.textStorage, !edits.isEmpty,
             textView.shouldChangeText(
                 inRanges: edits.map { NSValue(range: $0.range) }, replacementStrings: edits.map(\.markdown))
@@ -109,7 +121,13 @@ extension MarkdownEditor.Coordinator {
         let body: [NSAttributedString.Key: Any] = MarkdownEditor.bodyAttributes(font: font, lineHeight: lineHeight)
         storage.beginEditing()
         for edit in edits.reversed() {
-            storage.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.markdown, attributes: body))
+            let markdown: NSMutableAttributedString = NSMutableAttributedString(string: edit.markdown, attributes: body)
+            if let note = edit.note {
+                let length: Int = (note.original as NSString).length
+                markdown.addAttribute(
+                    .markdownListStart, value: note, range: NSRange(location: markdown.length - length, length: length))
+            }
+            storage.replaceCharacters(in: edit.range, with: markdown)
         }
         storage.endEditing()
         textView.didChangeText()
@@ -118,13 +136,13 @@ extension MarkdownEditor.Coordinator {
     /// What makes the rich text lists Markdown, in text order: a marker in
     /// place of each start, and a blank line where a list touches a line
     /// that is not an item. A line's indent follows the lines it is in, also
-    /// when those came in an earlier edit.
+    /// when those came in an earlier edit, or come later than the line.
     ///
     /// - Parameter textView: The text view.
-    /// - Returns: The ranges to replace (empty ones to insert at) and the text for each.
-    private func listEdits(in textView: NSTextView) -> [(range: NSRange, markdown: String)] {
+    /// - Returns: The edits; none when no line waits for its Markdown.
+    private func listEdits(in textView: NSTextView) -> [ListEdit] {
         let starts: [(range: NSRange, start: MarkdownListStart)] = listStarts(in: textView)
-        guard !starts.isEmpty else {
+        guard starts.contains(where: { !$0.start.isWritten }) else {
             return []
         }
         let text: NSString = textView.string as NSString
@@ -132,7 +150,7 @@ extension MarkdownEditor.Coordinator {
         func needsBlank(_ line: String) -> Bool {
             !TextListMarkers.isBlank(line) && !TextListMarkers.isItem(line)
         }
-        var edits: [(range: NSRange, markdown: String)] = []
+        var edits: [ListEdit] = []
         var markers: TextListMarkers = TextListMarkers()
         // Where the line after the last one looked at starts.
         var next: Int = 0
@@ -141,20 +159,24 @@ extension MarkdownEditor.Coordinator {
             var blank: String = ""
             if index == 0 || !TextListMarkers.isBlank(text.substring(with: NSRange(location: next, length: location - next))) {
                 markers = TextListMarkers(after: Self.text(text.substring(to: location), with: edits))
-                if location > 0, needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: location - 1, length: 0)))) {
+                if !found.start.isWritten, location > 0, needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: location - 1, length: 0)))) {
                     blank = "\n"
                 }
             }
             guard let marker = markers.next(found.start.original, levels: found.start.levels) else {
                 continue
             }
-            edits.append((found.range, blank + marker.markdown))
             next = NSMaxRange(text.paragraphRange(for: found.range))
+            if marker.markdown != found.start.original {
+                let note: MarkdownListStart? = marker.isGuess
+                    ? MarkdownListStart(original: marker.markdown, levels: found.start.levels, isWritten: true) : nil
+                edits.append(ListEdit(range: found.range, markdown: blank + marker.markdown, note: note))
+            }
             let isLast: Bool = index + 1 == starts.count || starts[index + 1].range.location != next
-            if isLast, next < text.length,
+            if isLast, !found.start.isWritten, next < text.length,
                 needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: next, length: 0))))
             {
-                edits.append((NSRange(location: next, length: 0), "\n"))
+                edits.append(ListEdit(range: NSRange(location: next, length: 0), markdown: "\n"))
             }
         }
         return edits

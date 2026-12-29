@@ -6,6 +6,8 @@ import Foundation
 public struct TextListMarkers {
     /// How wide the marker of the last line at each level is, the outermost first.
     private var widths: [Int] = []
+    /// How many of the outermost levels had no line yet, so that their width is a guess.
+    private var guessed: Int = 0
 
     /// Start before the first line of a list.
     public init() {}
@@ -24,7 +26,7 @@ public struct TextListMarkers {
                 continue
             }
             let indent: Int = Self.indent(of: line)
-            if let item = line.prefixMatch(of: Self.markdownItem) {
+            if let item = line.prefixMatch(of: Self.markdownItem), !Self.isDivider(line) {
                 starts.removeAll { $0 > indent }
                 starts.append(item.0.count)
             } else if isAfterBlank || Self.startsBlock(line) {
@@ -64,12 +66,21 @@ public struct TextListMarkers {
         line.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $1 == "\t" ? ($0 / 4 + 1) * 4 : $0 + 1 }
     }
 
-    /// Whether a line starts a heading, a quote or a code block, which ends the paragraph before it.
+    /// Whether a line is a divider, such as `---` or `* * *`.
+    ///
+    /// - Parameter line: The line.
+    /// - Returns: True when it is.
+    private static func isDivider(_ line: Substring) -> Bool {
+        line.wholeMatch(of: #/\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})/#) != nil
+    }
+
+    /// Whether a line is a divider or starts a heading, a quote or a code
+    /// block, which ends the paragraph before it.
     ///
     /// - Parameter line: The line.
     /// - Returns: True when it does.
     private static func startsBlock(_ line: Substring) -> Bool {
-        line.prefixMatch(of: #/\s*(?:\#{1,6}\s|>|```|~~~)/#) != nil
+        isDivider(line) || line.prefixMatch(of: #/\s*(?:\#{1,6}\s|>|```|~~~)/#) != nil
     }
 
     /// A Markdown list item up to its text: the indent, the marker and the spaces after it.
@@ -90,7 +101,7 @@ public struct TextListMarkers {
     /// - Parameter line: The line.
     /// - Returns: True when it starts with a marker.
     public static func isItem(_ line: String) -> Bool {
-        line.prefixMatch(of: markdownItem) != nil || line.prefixMatch(of: richMarker) != nil
+        (line.prefixMatch(of: markdownItem) != nil && !isDivider(line[...])) || line.prefixMatch(of: richMarker) != nil
     }
 
     /// A bullet or a number between tabs, and not a word of an indented line.
@@ -106,24 +117,29 @@ public struct TextListMarkers {
     /// What to write in place of the start of the list's next line.
     ///
     /// - Parameters:
-    ///   - line: The line.
+    ///   - line: The line. It may have a Markdown marker already, whose indent is worked out again.
     ///   - levels: The lists the line is in, the outermost first: whether each is numbered.
-    /// - Returns: The start to replace (UTF-16 units) and the Markdown for it,
-    ///   indented under the lines the list is in, or `nil` for a line without
-    ///   a marker between tabs.
-    public mutating func next(_ line: String, levels: [Bool]) -> (length: Int, markdown: String)? {
-        guard let isNumbered = levels.last, let start = line.prefixMatch(of: Self.richItem) else {
+    /// - Returns: The start to replace (UTF-16 units), the Markdown for it,
+    ///   indented under the lines the list is in, and whether one of those
+    ///   lines is missing, so that the indent is a guess; `nil` for a line
+    ///   without a marker.
+    public mutating func next(_ line: String, levels: [Bool]) -> (length: Int, markdown: String, isGuess: Bool)? {
+        guard let isNumbered = levels.last,
+            let start = line.prefixMatch(of: Self.richItem) ?? line.prefixMatch(of: Self.markdownItem)
+        else {
             return nil
         }
         // A level not seen yet is as wide as its shortest marker.
         for level in levels.indices.dropLast() where level >= widths.count {
             widths.append(levels[level] ? 3 : 2)
+            guessed = widths.count
         }
-        let number: Int = Int(start.1.filter { $0.isASCII && $0.isNumber }) ?? 1
+        let number: Int = Int(start.0.filter { $0.isASCII && $0.isNumber }) ?? 1
         let marker: String = isNumbered ? "\(number). " : "- "
         let depth: Int = levels.count - 1
         let indent: Int = widths.prefix(depth).reduce(0, +)
         widths = widths.prefix(depth) + [marker.count]
-        return (start.0.utf16.count, String(repeating: " ", count: indent) + marker)
+        guessed = min(guessed, depth)
+        return (start.0.utf16.count, String(repeating: " ", count: indent) + marker, guessed > 0 && depth > 0)
     }
 }
