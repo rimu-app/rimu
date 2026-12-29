@@ -247,7 +247,8 @@ final class CopyMarkdownTests: XCTestCase {
         }
         let conversation: MarkdownScope = .conversation(subject: "Plan")
         XCTAssertEqual(text(1, encrypted: 0, scope: .message(messageId: 1)), "Message copied as Markdown")
-        XCTAssertEqual(text(1, encrypted: 1, scope: .message(messageId: 1)), "Message copied as Markdown")
+        XCTAssertEqual(
+            text(1, encrypted: 1, scope: .message(messageId: 1)), "Only the header copied, the message is encrypted")
         XCTAssertEqual(text(5, encrypted: 0, scope: conversation), "5 messages copied as Markdown")
         XCTAssertEqual(text(5, encrypted: 1, scope: conversation), "4 of 5 messages copied, 1 is encrypted")
         XCTAssertEqual(text(5, encrypted: 2, scope: conversation), "3 of 5 messages copied, 2 are encrypted")

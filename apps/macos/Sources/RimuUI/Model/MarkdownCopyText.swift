@@ -5,6 +5,8 @@ import RimuCore
 enum MarkdownCopyText {
     /// The toast when nothing could be copied.
     static let failed: String = "Could not copy the message"
+    /// The toast after a message was copied that is encrypted and not opened.
+    static let onlyHeader: String = "Only the header copied, the message is encrypted"
 
     /// A message's date as the text names it, the same on every Mac.
     ///
@@ -29,12 +31,12 @@ enum MarkdownCopyText {
     /// - Parameters:
     ///   - copied: What the core made.
     ///   - scope: What was asked for.
-    /// - Returns: "Message copied as Markdown", "5 messages copied as
-    ///   Markdown" or "4 of 5 messages copied, 1 is encrypted".
+    /// - Returns: "Message copied as Markdown", `onlyHeader`, "5 messages
+    ///   copied as Markdown" or "4 of 5 messages copied, 1 is encrypted".
     static func done(_ copied: CopiedMarkdown, scope: MarkdownScope) -> String {
         switch scope {
         case .message:
-            return "Message copied as Markdown"
+            return copied.encrypted > 0 ? onlyHeader : "Message copied as Markdown"
         case .conversation:
             guard copied.encrypted > 0 else {
                 return "\(copied.messages) messages copied as Markdown"

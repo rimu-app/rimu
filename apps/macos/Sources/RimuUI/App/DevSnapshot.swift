@@ -222,7 +222,7 @@ import WebKit
 /// `RIMU_SNAPSHOT_SAVE_ALL=<folder>` saves the open message's attachments
 /// into a folder, for the toast (see `SaveAllSnapshotSample`).
 /// `RIMU_SNAPSHOT_COPY_MARKDOWN=menu` opens the "More" menu of the open
-/// conversation's last message, `palette` finds both commands, `toast`, `encrypted` and `failed` show the
+/// conversation's last message, `palette` finds both commands, `toast`, `encrypted`, `header` and `failed` show the
 /// toasts of "Copy as Markdown"; nothing is copied (see
 /// `CopyMarkdownSnapshotSample`).
 /// `RIMU_SNAPSHOT_DOUBLE_CLICK=1` double-clicks the first list row after
