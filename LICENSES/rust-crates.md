@@ -519,7 +519,7 @@ These crates name their licence but carry no copy of its text:
 - tantivy-stacker 0.27.0 (MIT)
 - tantivy-tokenizer-api 0.7.0 (MIT)
 - type1-encoding-parser 0.1.1 (MIT), by Jeff Muizelaar
-- whatlang 0.16.4 (MIT), by Serhii Potapov
+- whatlang 0.16.4 (MIT), © Sergey Potapov
 
 The MIT licence says:
 
@@ -2906,6 +2906,22 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+### tantivy 0.27.0 (`AUTHORS`)
+
+```text
+# This is the list of authors of tantivy for copyright purposes.
+Paul Masurel
+Laurentiu Nicola
+Dru Sellers
+Ashley Mannix
+Michael J. Curry
+Jason Wolfe
+# As an employee of Google I am required to add Google LLC
+# in the list of authors, but this project is not affiliated to Google
+# in any other way.
+Google LLC
+```
+
 ### tantivy 0.27.0 (`LICENSE`)
 
 ```text
@@ -3174,6 +3190,15 @@ THE SOFTWARE.
 
 ```text
 Copyright 2014 Paho Lurie-Gregg
+```
+
+### unicode-bidi 0.3.18 (`AUTHORS`)
+
+```text
+This software was written by the following people:
+
+Matt Brubeck <mbrubeck@limpet.net>
+Behnam Esfahbod <behnam@zwnj.org>
 ```
 
 ### unicode-bidi 0.3.18 (`COPYRIGHT`)
