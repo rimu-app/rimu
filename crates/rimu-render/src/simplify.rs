@@ -154,13 +154,35 @@ impl Element {
     }
 }
 
-/// What the `<style>` elements of a mail hide for every screen.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct HiddenSelectors {
-    /// Class names of rules that hide.
-    classes: Vec<String>,
-    /// Ids of rules that hide.
-    ids: Vec<String>,
+/// A selector of a rule that hides what it matches.
+#[derive(Debug, PartialEq, Eq)]
+struct HiddenSelector {
+    /// The element it is limited to, lower-case; `None` for any.
+    element: Option<String>,
+    /// The class or id it asks for.
+    name: SelectorName,
+}
+
+/// The class or id of a selector.
+#[derive(Debug, PartialEq, Eq)]
+enum SelectorName {
+    /// A class. Case counts, as in the document of the sender's layout.
+    Class(String),
+    /// An id.
+    Id(String),
+}
+
+impl HiddenSelector {
+    /// Whether the selector matches an element.
+    fn matches(&self, element: &Element) -> bool {
+        self.element.as_ref().is_none_or(|name| *name == element.name)
+            && match &self.name {
+                SelectorName::Class(name) => element
+                    .attribute("class")
+                    .is_some_and(|classes| classes.split_ascii_whitespace().any(|class| class == name)),
+                SelectorName::Id(name) => element.attribute("id").is_some_and(|id| id == name),
+            }
+    }
 }
 
 /// Simplifies a sanitized body.
@@ -282,15 +304,15 @@ fn close_top(stack: &mut Vec<Element>) {
     }
 }
 
-/// The classes and ids that the rules of a stylesheet hide for every screen.
+/// What the rules of a stylesheet hide for every screen.
 ///
 /// Input: the text of the mail's `<style>` elements. Only rules outside
 /// `@media` and other at-rules count, and only selectors that are one class
 /// or one id, with or without an element name before it (`.pre`, `div.pre`,
-/// `#pre`). Returns the names, lower-case for classes.
-fn hidden_selectors(css: &str) -> HiddenSelectors {
+/// `#pre`). Returns the selectors.
+fn hidden_selectors(css: &str) -> Vec<HiddenSelector> {
     let css = without_comments(css);
-    let mut hidden = HiddenSelectors::default();
+    let mut hidden = Vec::new();
     let mut rest = css.as_str();
     loop {
         let Some(open) = rest.find('{') else {
@@ -310,11 +332,16 @@ fn hidden_selectors(css: &str) -> HiddenSelectors {
             let is_name = |name: &str| {
                 !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
             };
-            if let Some(class) = named.strip_prefix('.').filter(|name| is_name(name)) {
-                hidden.classes.push(class.to_ascii_lowercase());
+            let name = if let Some(class) = named.strip_prefix('.').filter(|name| is_name(name)) {
+                SelectorName::Class(class.to_string())
             } else if let Some(id) = named.strip_prefix('#').filter(|name| is_name(name)) {
-                hidden.ids.push(id.to_string());
-            }
+                SelectorName::Id(id.to_string())
+            } else {
+                continue;
+            };
+            let element = &selector[..selector.len() - named.len()];
+            let element = (!element.is_empty()).then(|| element.to_ascii_lowercase());
+            hidden.push(HiddenSelector { element, name });
         }
     }
 }
@@ -403,9 +430,9 @@ fn hides(declarations: &[(String, String)], zero_font_hides: bool) -> bool {
 /// Inputs: the element as parsed and what the stylesheets hide. Its own
 /// `style` decides first; a zero font size hides it only when nothing inside
 /// sets a size of its own or is a picture (a zero size on a wrapper only
-/// removes the gaps between its children). A class or id that a stylesheet
-/// rule hides counts unless the element's own style sets `display` again.
-fn is_hidden(element: &Element, hidden: &HiddenSelectors) -> bool {
+/// removes the gaps between its children). A stylesheet rule that hides it
+/// counts unless the element's own style sets `display` again.
+fn is_hidden(element: &Element, hidden: &[HiddenSelector]) -> bool {
     let own = element.attribute("style").map(declarations).unwrap_or_default();
     if hides(&own, !sets_size_inside(&element.children)) {
         return true;
@@ -413,10 +440,7 @@ fn is_hidden(element: &Element, hidden: &HiddenSelectors) -> bool {
     if own.iter().any(|(property, _)| property == "display") {
         return false;
     }
-    let class_hidden = element.attribute("class").is_some_and(|classes| {
-        classes.split_ascii_whitespace().any(|class| hidden.classes.iter().any(|name| name.eq_ignore_ascii_case(class)))
-    });
-    class_hidden || element.attribute("id").is_some_and(|id| hidden.ids.iter().any(|name| name == id))
+    hidden.iter().any(|selector| selector.matches(element))
 }
 
 /// Whether anything in these nodes sets a font size of its own or is a picture.
@@ -485,7 +509,7 @@ fn contains_element(nodes: &[Node], names: &[&str]) -> bool {
 ///
 /// Inputs: the nodes and what the stylesheets hide. Returns the nodes that
 /// replace them, in order.
-fn transform_all(nodes: Vec<Node>, hidden: &HiddenSelectors) -> Vec<Node> {
+fn transform_all(nodes: Vec<Node>, hidden: &[HiddenSelector]) -> Vec<Node> {
     let mut out = Vec::with_capacity(nodes.len());
     for node in nodes {
         match node {
@@ -502,7 +526,7 @@ fn transform_all(nodes: Vec<Node>, hidden: &HiddenSelectors) -> Vec<Node> {
 /// that replace it: nothing for a hidden or empty element or a spacer
 /// image, its children for an unwrapped one, blocks for a layout table,
 /// otherwise the element without its presentation attributes.
-fn transform(mut element: Element, hidden: &HiddenSelectors) -> Vec<Node> {
+fn transform(mut element: Element, hidden: &[HiddenSelector]) -> Vec<Node> {
     if is_hidden(&element, hidden) {
         return Vec::new();
     }
@@ -879,9 +903,27 @@ mod tests {
                    @media (max-width:600px){ .d{display:none} .e{color:red} }\n\
                    .f{color:red} td .g{display:none} .h{max-height:0;overflow:hidden} @import url(x); .i{visibility:hidden}";
         let hidden = hidden_selectors(css);
-        assert_eq!(hidden.classes, ["a", "b", "h", "i"]);
-        assert_eq!(hidden.ids, ["c"]);
-        assert_eq!(hidden_selectors(".a{display:none"), HiddenSelectors { classes: vec!["a".into()], ids: vec![] });
+        let class = |element: Option<&str>, name: &str| HiddenSelector {
+            element: element.map(str::to_string),
+            name: SelectorName::Class(name.to_string()),
+        };
+        let id = HiddenSelector { element: None, name: SelectorName::Id("c".to_string()) };
+        assert_eq!(hidden, [class(None, "a"), class(Some("div"), "b"), id, class(None, "h"), class(None, "i")]);
+        assert_eq!(hidden_selectors(".a{display:none"), [class(None, "a")]);
+    }
+
+    #[test]
+    fn a_rule_for_one_element_hides_no_other() {
+        let css = "<style>DIV.message, div#top { display: none }</style>";
+        for (body, shown) in [
+            ("<p class=\"message\">Hello</p>", true),
+            ("<p id=\"top\">Hello</p>", true),
+            ("<div class=\"Message\">Hello</div>", true),
+            ("<div class=\"note message\">Hello</div>", false),
+            ("<div id=\"top\">Hello</div>", false),
+        ] {
+            assert_eq!(simplify(&format!("{css}{body}")).contains("Hello"), shown, "{body}");
+        }
     }
 
     #[test]

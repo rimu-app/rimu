@@ -59,6 +59,21 @@ final class ImageSizeEditorTests: XCTestCase {
             previewDebounce: .zero, autosaveDelay: .seconds(3600))
     }
 
+    /// A view that counts from its top edge, as a hosting view does, and may
+    /// have subviews added, which a hosting view may not.
+    private final class TopDownView: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    /// Open a window for buttons of AppKit.
+    ///
+    /// - Returns: The window; its content view is empty and counts from the top.
+    private func buttonWindow() -> NSWindow {
+        let window: NSWindow = window(EmptyView())
+        window.contentView = TopDownView(frame: NSRect(x: 0, y: 0, width: 700, height: 300))
+        return window
+    }
+
     /// Host a view in a window.
     ///
     /// - Parameter view: The view.
@@ -276,9 +291,9 @@ final class ImageSizeEditorTests: XCTestCase {
     /// a line that cannot be chosen is passed over by the keys and by a
     /// click, and the file size menu opens above its button.
     func testReductionMenusOnThePanel() throws {
-        let window: NSWindow = window(Color.clear.frame(width: 400, height: 300))
+        let window: NSWindow = buttonWindow()
         let content: NSView = try XCTUnwrap(window.contentView)
-        // The hosting view counts from its top edge: in the middle both sides have room.
+        // In the middle both sides have room.
         let button: NSView = NSView(frame: NSRect(x: 20, y: 130, width: 80, height: 30))
         content.addSubview(button)
         let panel: TextMenuPanel = TextMenuPanel.shared
@@ -346,9 +361,8 @@ final class ImageSizeEditorTests: XCTestCase {
     /// the window's lower edge), follows the arrows, reports the choice
     /// after closing, and a second toggle or Esc closes it.
     func testMenuPanel() throws {
-        let window: NSWindow = window(Color.clear.frame(width: 400, height: 300))
+        let window: NSWindow = buttonWindow()
         let content: NSView = try XCTUnwrap(window.contentView)
-        // The hosting view counts from its top edge.
         let low: NSView = NSView(frame: NSRect(x: 20, y: 250, width: 80, height: 30))
         let high: NSView = NSView(frame: NSRect(x: 20, y: 10, width: 80, height: 30))
         content.addSubview(low)

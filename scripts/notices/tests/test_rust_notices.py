@@ -70,6 +70,28 @@ class TextTests(unittest.TestCase):
         self.assertEqual(self.names(["Apache-2.0"]), ["NOTICE", "library/LICENSE"])
         self.assertEqual(self.names(["MIT"]), ["LICENSE-MIT", "NOTICE", "library/LICENSE"])
 
+    def test_copies_the_authors_a_text_refers_to(self) -> None:
+        """A list of authors comes along with a text that names it, and only then and from beside it."""
+        for name in ("AUTHORS", "library/AUTHORS.md"):
+            (self.folder / name).write_text("A. Author\nB. Author", encoding="utf-8")
+        self.assertEqual(self.names(["MIT"]), ["LICENSE-MIT", "NOTICE", "library/LICENSE"])
+        (self.folder / "LICENSE-MIT").write_text("Copyright the authors, as listed in the AUTHORS file.", encoding="utf-8")
+        self.assertEqual(self.names(["MIT"]), ["AUTHORS", "LICENSE-MIT", "NOTICE", "library/LICENSE"])
+        self.assertEqual(self.names(["Apache-2.0"]), ["NOTICE", "library/LICENSE"], "the text that names it is not used")
+        (self.folder / "library/LICENSE").write_text("Copyright C (see the\nAUTHORS file)", encoding="utf-8")
+        self.assertEqual(self.names(["Apache-2.0"]), ["NOTICE", "library/AUTHORS.md", "library/LICENSE"])
+
+    def test_reads_the_copyright_line_of_a_readme(self) -> None:
+        """The line counts from its sign, without links; talk of copyright does not count."""
+        for text, credit in {
+            "# A\n\n[MIT](https://example.com/LICENSE) © [A. Author](https://example.com/)\n": "© A. Author",
+            "Copyright (c) 2020 B. Author": "Copyright (c) 2020 B. Author",
+            "Detects copyright notices.": "",
+        }.items():
+            with self.subTest(text=text):
+                (self.folder / "README.md").write_text(text, encoding="utf-8")
+                self.assertEqual(rust_notices.readme_credit(self.folder), credit)
+
     def test_keeps_what_follows_a_shared_licence(self) -> None:
         """Of the Apache License and the MPL only what a file adds is kept: further licences and a filled-in credit."""
         go = "Parts are under the Go license:\n\nCopyright (c) 2009 The Go Authors. All rights reserved."
@@ -95,6 +117,7 @@ class TextTests(unittest.TestCase):
         listed = [
             rust_notices.Crate("one", "1.0.0", "MIT", ["MIT"], "https://example.com/one", text),
             rust_notices.Crate("three", "3.0.0", "MIT", ["MIT"], "https://example.com/three", [], ["T. Hree <t@example.com>"]),
+            rust_notices.Crate("four", "4.0.0", "MIT", ["MIT"], "https://example.com/four", [], ["F. Our"], "© Four Authors"),
             rust_notices.Crate("two", "2.0.0", "MIT", ["MIT"], "https://example.com/two", text),
             rust_notices.Crate("zero", "0.1.0", "MPL-2.0", ["MPL-2.0"], "https://example.com/zero", []),
         ]
@@ -102,6 +125,7 @@ class TextTests(unittest.TestCase):
         self.assertEqual(document.count("Copyright A"), 1)
         self.assertIn("### one 1.0.0 (`LICENSE`), two 2.0.0 (`LICENSE`)\n\n````text\n", document)
         self.assertIn("- three 3.0.0 (MIT), by T. Hree\n", document)
+        self.assertIn("- four 4.0.0 (MIT), © Four Authors\n", document)
         self.assertEqual(document.count(rust_notices.MIT_TEXT), 1)
         self.assertNotIn("- zero", document)
         self.assertNotIn(rust_notices.MIT_TEXT, rust_notices.render(listed[:1]))

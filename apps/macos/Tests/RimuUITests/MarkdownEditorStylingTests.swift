@@ -183,16 +183,22 @@ final class MarkdownEditorStylingTests: XCTestCase {
         XCTAssertEqual(textView.backgroundColor.alphaComponent, 0)
     }
 
-    /// Put a rich text list in place of the `@`, as Writing Tools do.
+    /// Put a rich text list in place of a sign, as Writing Tools do.
     ///
-    /// - Parameter textView: The editor.
-    private func putInList(_ textView: NSTextView) throws {
+    /// - Parameters:
+    ///   - textView: The editor.
+    ///   - list: The list's lines with their tabs.
+    ///   - formats: The lists the lines are in, the outermost first.
+    ///   - sign: What the list replaces.
+    private func putInList(
+        _ textView: NSTextView, _ list: String = list, formats: [NSTextList.MarkerFormat] = [.decimal], at sign: String = "@"
+    ) throws {
         let paragraph: NSMutableParagraphStyle = NSMutableParagraphStyle()
-        paragraph.textLists = [NSTextList(markerFormat: .decimal, options: 0)]
-        let range: NSRange = (textView.string as NSString).range(of: "@")
-        XCTAssertTrue(textView.shouldChangeText(in: range, replacementString: Self.list))
+        paragraph.textLists = formats.map { NSTextList(markerFormat: $0, options: 0) }
+        let range: NSRange = (textView.string as NSString).range(of: sign)
+        XCTAssertTrue(textView.shouldChangeText(in: range, replacementString: list))
         try XCTUnwrap(textView.textStorage).replaceCharacters(
-            in: range, with: NSAttributedString(string: Self.list, attributes: [.paragraphStyle: paragraph]))
+            in: range, with: NSAttributedString(string: list, attributes: [.paragraphStyle: paragraph]))
         textView.didChangeText()
         Self.spin()
     }
@@ -219,6 +225,206 @@ final class MarkdownEditorStylingTests: XCTestCase {
                 textView.undoManager?.undo()
                 XCTAssertEqual(textView.string, "Hello\n\n\(Self.list)\n\nSam")
                 XCTAssertEqual(draft.text, markdown, "the draft never has the tabs")
+            }
+        }
+    }
+
+    /// A list right between two lines gets blank lines around it, so neither
+    /// is taken into it and its first number counts. One beside items gets none.
+    func testListsAreSetApartFromTheTextAround() throws {
+        let cases: [(before: String, after: String)] = [
+            ("@\nThanks, Sam", "1. Is the pond open?\n2. Can we go by bus?\n\nThanks, Sam"),
+            ("Two questions\n@", "Two questions\n\n1. Is the pond open?\n2. Can we go by bus?"),
+            ("Two\n@\nThanks", "Two\n\n1. Is the pond open?\n2. Can we go by bus?\n\nThanks"),
+            ("@\n\tThanks\tSam", "1. Is the pond open?\n2. Can we go by bus?\n\n\tThanks\tSam"),
+            ("Version\n10.\n@", "Version\n10.\n\n1. Is the pond open?\n2. Can we go by bus?"),
+            ("@\n   10. Bye", "1. Is the pond open?\n2. Can we go by bus?\n\n   10. Bye"),
+            ("1. Hello\n@\n3. Bye", "1. Hello\n1. Is the pond open?\n2. Can we go by bus?\n3. Bye"),
+        ]
+        for styles in [true, false] {
+            for (before, after) in cases {
+                let draft: Draft = Draft(text: before)
+                let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+                try putInList(textView)
+                let rich: String = textView.string
+                XCTAssertEqual(draft.text, after)
+
+                try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator).writeListStarts(in: textView)
+                Self.spin()
+                XCTAssertEqual(textView.string, after)
+                XCTAssertEqual(draft.text, after)
+                textView.undoManager?.undo()
+                XCTAssertEqual(textView.string, rich)
+                XCTAssertEqual(draft.text, after)
+            }
+        }
+    }
+
+    /// An inner line that arrives after the line it belongs to is indented
+    /// to that line's text, also when that is Markdown already.
+    func testAnInnerListArrivesAfterItsOuterLine() throws {
+        for (styles, isWritten) in [(true, false), (true, true), (false, false), (false, true)] {
+            let draft: Draft = Draft(text: "@\n#")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            try putInList(textView, "\t10.\tOuter")
+            if isWritten {
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+            }
+            try putInList(textView, "\t◦\tInner", formats: [.decimal, .circle], at: "#")
+            let markdown: String = isWritten ? "10. Outer\n\n    - Inner" : "10. Outer\n    - Inner"
+            XCTAssertEqual(draft.text, markdown)
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, markdown)
+            XCTAssertEqual(draft.text, markdown)
+        }
+    }
+
+    /// An inner line belongs to the item before it also when that one has
+    /// more lines of its own.
+    func testAnInnerListArrivesAfterMoreLinesOfItsItem() throws {
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "@\n    Additional detail\n#")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            try putInList(textView, "\t10.\tOuter")
+            try putInList(textView, "\t◦\tInner", formats: [.decimal, .circle], at: "#")
+            XCTAssertEqual(draft.text, "10. Outer\n\n    Additional detail\n\n    - Inner")
+        }
+    }
+
+    /// An inner list that was written before its outer line arrives is
+    /// indented to that line's text then, in one edit with it.
+    func testAnInnerListArrivesBeforeItsOuterLine() throws {
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "@\n#\nBye")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            try putInList(textView, "\t◦\tInner\n\t◦\tSecond", formats: [.decimal, .circle], at: "#")
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, "@\n\n   - Inner\n   - Second\n\nBye")
+            textView.insertText("s", replacementRange: NSRange(location: (textView.string as NSString).range(of: "\n\nBye").location, length: 0))
+            XCTAssertEqual(draft.text, textView.string, "written lines are left alone")
+
+            try putInList(textView, "\t10.\tOuter")
+            let markdown: String = "10. Outer\n\n    - Inner\n    - Seconds\n\nBye"
+            XCTAssertEqual(draft.text, markdown)
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, markdown)
+            textView.undoManager?.undo()
+            XCTAssertEqual(draft.text, markdown)
+            textView.undoManager?.redo()
+            XCTAssertEqual(textView.string, markdown)
+            XCTAssertEqual(draft.text, markdown)
+        }
+    }
+
+    /// An inner line written under one item is indented to another one that
+    /// arrives between them.
+    func testAnItemArrivesAboveAnInnerList() throws {
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "9. Previous\n@\n#")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            try putInList(textView, "\t◦\tInner", formats: [.decimal, .circle], at: "#")
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, "9. Previous\n@\n\n   - Inner")
+            try putInList(textView, "\t10.\tOuter")
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, "9. Previous\n10. Outer\n\n    - Inner")
+            XCTAssertEqual(draft.text, textView.string)
+        }
+    }
+
+    /// A list put in leaves the lists before it, and the ones after other text, as they are.
+    func testAnotherListIsLeftAlone() throws {
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "%\nStart\n\n@\n#\nEnd\n\n%")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            try putInList(textView, "\t◦\tInner", formats: [.decimal, .circle], at: "#")
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            textView.insertText("10. Outer", replacementRange: (textView.string as NSString).range(of: "@"))
+            Self.spin()
+            for _ in 0..<2 {
+                try putInList(textView, "\t•\tOther", formats: [.disc], at: "%")
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+            }
+            XCTAssertEqual(
+                textView.string, "- Other\n\nStart\n\n10. Outer\n\n   - Inner\n\nEnd\n\n- Other")
+            XCTAssertEqual(draft.text, textView.string)
+        }
+    }
+
+    /// An inner line after an item with a tab around its marker or without
+    /// text, and one after a heading without text, which belongs to no item before it.
+    func testInnerListsFollowTheMarkdownBeforeThem() throws {
+        for styles in [true, false] {
+            for (before, formats, after) in [
+                ("10.\tOuter\n%", [NSTextList.MarkerFormat.decimal, .circle], "10.\tOuter\n    - Inner"),
+                ("10. \n%", [.decimal, .circle], "10. \n    - Inner"), ("10.\n%", [.decimal, .circle], "10.\n    - Inner"),
+                ("- Outer\n\t- Middle\n%", [.disc, .circle, .circle], "- Outer\n\t- Middle\n      - Inner"),
+            ] {
+                let draft: Draft = Draft(text: before)
+                try putInList(try editor(draft, styles: styles), "\t◦\tInner", formats: formats, at: "%")
+                XCTAssertEqual(draft.text, after)
+            }
+
+            let draft: Draft = Draft(text: "9. Previous\n@\n    - Existing\n#\n%")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            for (list, formats, sign) in [
+                ("\t◦\tInner", [NSTextList.MarkerFormat.decimal, .circle], "%"), ("\t10.\tOuter", [.decimal], "@"),
+            ] {
+                try putInList(textView, list, formats: formats, at: sign)
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+            }
+            XCTAssertEqual(textView.string, "9. Previous\n10. Outer\n    - Existing\n#\n\n   - Inner")
+            XCTAssertEqual(draft.text, textView.string)
+        }
+    }
+
+    /// After Undo, two items are joined into one line: the start inside the
+    /// line is text, and the draft goes on following the editor.
+    func testItemsAreJoinedAfterUndo() throws {
+        let lists: [(list: String, format: NSTextList.MarkerFormat, joined: String)] = [
+            ("\t1.\tOne\n\t2.\tTwo", .decimal, "1. One\t2.\tTwo"), ("\t•\t\n\t•\t", .disc, "- \t•\t"),
+        ]
+        for styles in [true, false] {
+            for (list, format, joined) in lists {
+                let draft: Draft = Draft(text: "@")
+                let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+                let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+                try putInList(textView, list, formats: [format])
+                let markdown: String = draft.text
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+                textView.undoManager?.undo()
+                XCTAssertEqual(textView.string, list)
+
+                let newline: Int = (list as NSString).range(of: "\n").location
+                textView.setSelectedRange(NSRange(location: newline + 1, length: 0))
+                textView.deleteBackward(nil)
+                Self.spin()
+                XCTAssertEqual(textView.string, list.replacingOccurrences(of: "\n", with: ""))
+                XCTAssertEqual(draft.text, joined)
+
+                textView.undoManager?.undo()
+                XCTAssertEqual(textView.string, list)
+                XCTAssertEqual(draft.text, markdown)
+                textView.undoManager?.redo()
+                XCTAssertEqual(draft.text, joined)
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+                XCTAssertEqual(textView.string, joined)
             }
         }
     }

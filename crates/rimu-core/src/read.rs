@@ -7,7 +7,7 @@ use rimu_mime::{
 use rimu_model::{Address, DocId, ParsedAttachment};
 use rimu_render::markdown_preview;
 use rimu_render::{
-    render_html_translated, render_plain_text_marked, translate_plain_text, BlockedTracker, ColorSupport,
+    render_html_translated, render_plain_text_marked, shown_html, translate_plain_text, BlockedTracker, ColorSupport,
     ContentPolicy, FragmentTranslator, Layout, MatchFinder, Quotes, RemoteContent,
 };
 use rimu_search::Highlighter;
@@ -414,12 +414,13 @@ impl Core {
     /// is shown, or [`CoreError::NotAMessage`] when the stored bytes are not
     /// a message. For HTML mail that is the HTML's own text: the plain-text
     /// alternative sent with it can be empty, or a line in another language
-    /// asking for a program that shows HTML.
+    /// asking for a program that shows HTML. Text the sender hid, such as a
+    /// line for the message list, is left out.
     pub fn message_text(&self, doc_id: DocId) -> Result<MessageText> {
         let raw = self.readable_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let body = match display_body(&raw) {
-            Some(DisplayBody::Html(html)) => html_to_text(&html),
+            Some(DisplayBody::Html(html)) => html_to_text(&shown_html(&html)),
             Some(DisplayBody::Text(_)) | None => parsed.body_text,
         };
         Ok(MessageText { subject: parsed.subject, body })

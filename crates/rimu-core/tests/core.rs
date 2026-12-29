@@ -409,6 +409,30 @@ Content-Type: multipart/alternative; boundary=B\r\n\r\n\
 }
 
 #[test]
+fn text_the_sender_hid_does_not_tell_the_language() {
+    let (_dir, core, inbox, ..) = fixture();
+    let hidden = "View this message in your browser if the email does not display correctly.";
+    let shown = "これは明日の会議についてのお知らせです。会議室は二階にあります。";
+    for (index, html) in [
+        format!("<div style=\"display:none\">{hidden}</div><p>{shown}</p>"),
+        format!("<style>.pre {{ display: none }}</style><div class=pre>{hidden}</div><p>{shown}</p>"),
+        format!("<html><head><title>{hidden}</title><body><span style='font-size:0'>{hidden}</span><p>{shown}</p>"),
+        format!(
+            "<style>div.message{{display:none}}</style><div class=message>{hidden}</div><p class=message>{shown}</p>"
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mail = format!(
+            "Message-ID: <hidden{index}@x>\r\nSubject: Notice\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}\r\n"
+        );
+        let notice = core.ingest(&at(inbox, 60 + index as u32, Flags::default()), mail.as_bytes()).unwrap();
+        assert_eq!(core.message_text(notice.doc_id).unwrap().body.trim(), shown, "{html}");
+    }
+}
+
+#[test]
 fn html_mail_whose_head_is_never_closed_has_its_text() {
     let (_dir, core, inbox, ..) = fixture();
     let mail = "Message-ID: <open-head@x>\r\nSubject: Notice\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\

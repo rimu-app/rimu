@@ -119,10 +119,17 @@ mod tests {
             ("您好，附件是十一月份的發票，請於月底前付款，謝謝！", "zh_hant"),
             ("亲爱的客户：您的服务计划即将到期，我们会自动续约 12 个月。如有疑问，欢迎致电。", "zh"),
             ("您好，附件是十一月份的发票，请于月底前付款，谢谢！", "zh"),
+            ("臺灣分公司已完成審核，掃描檔案附在下方。若需補充材料，可直接回信，我方可協助。", "zh_hant"),
+            // Few telling characters beside some that both scripts use.
+            ("我想把椿芽做成菜，請先把香椿洗好。", "zh_hant"),
+            ("下班後來喝茶，我先沏茶，沏好再叫你一起喝。", "zh_hant"),
+            ("李璟玥，你好，我明天下午来，我想和你一起去吃吧。", "zh"),
             // Written the same in both scripts.
             ("你好，明天下午三一起去吃吧。", "zh"),
-            // A Simplified mail that names a company in Traditional.
+            // A Simplified mail that names a company in either script.
             ("您好，这是東京電子公司的发票，请在月底以前付款，谢谢您的来信。", "zh"),
+            ("您好，東海航空已完成审核，扫描档案附在下方。若需补充材料，可直接回信，我方可协助。", "zh"),
+            ("您好，东海航空已完成审核，扫描档案附在下方。若需补充材料，可直接回信，我方可协助。", "zh"),
         ] {
             assert_eq!(detect_language(text), Some(code), "{text}");
         }

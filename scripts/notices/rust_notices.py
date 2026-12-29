@@ -16,8 +16,9 @@ and its folder, whose licence files are copied. Both run offline from
 Where a crate offers several licences this picks one, in the order of
 ``PREFERRED``. A crate used under the Apache License alone needs no copy of
 its own text (``LICENSES/Apache-2.0.txt``); its NOTICE file, if any, is
-copied, and so is what its licence file says beyond the shared text. This is an inventory made by a program, not legal advice. Only the
-Python standard library is used.
+copied, and so is what its licence file says beyond the shared text. A list of
+authors that a copied text refers to is copied too. This is an inventory made
+by a program, not legal advice. Only the Python standard library is used.
 """
 
 from __future__ import annotations
@@ -57,6 +58,11 @@ SOFTWARE."""
 # The licence taken where a crate offers a choice, first match first.
 PREFERRED = ["Apache-2.0", "MIT", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Zlib", "MPL-2.0"]
 LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|copyright|notice|unlicense)", re.IGNORECASE)
+# How a licence text refers to a list of authors, and what that file is called.
+NAMES_AUTHORS = re.compile(r"\bAUTHORS\s+file\b|\bfile\s+AUTHORS\b")
+AUTHORS_FILE = re.compile(r"^authors(\.(md|txt))?$", re.IGNORECASE)
+# A copyright line in a readme, from the sign or word on.
+CREDIT = re.compile(r"(?:©|\bcopyright\s+(?:©|\(c\)|[12][0-9]{3})).*", re.IGNORECASE)
 # Folders of a crate that are not compiled into the app ("eml": sample mail for tests).
 SKIPPED_FOLDERS = {"tests", "test", "test_data", "eml", "benches", "examples", "fuzz", "doc", "docs", "node_modules"}
 
@@ -71,6 +77,7 @@ class Crate(NamedTuple):
     source: str
     texts: list[tuple[str, str]]
     authors: list[str] = []
+    credit: str = ""
 
 
 def choose(expression: str) -> list[str]:
@@ -193,9 +200,10 @@ def licence_texts(folder: pathlib.Path, used: list[str]) -> list[tuple[str, str]
     kept) and the texts of a choice not taken: at the
     top of a crate all of them when it is used under the Apache License, and
     anywhere a GPL that lies beside another licence. Files further down are
-    of C libraries inside the crate and are kept.
+    of C libraries inside the crate and are kept. A list of authors comes
+    along when a kept text beside it refers to it.
     """
-    found = []
+    found: dict[str, str] = {}
     for path in sorted(folder.rglob("*")):
         inside = path.relative_to(folder)
         if not LICENCE_FILE.match(path.name) or path.suffix in {".rs", ".c", ".h", ".py"} or not path.is_file():
@@ -215,8 +223,25 @@ def licence_texts(folder: pathlib.Path, used: list[str]) -> list[tuple[str, str]
         is_notice = path.name.upper().startswith(("NOTICE", "COPYRIGHT"))
         if len(inside.parts) == 1 and used == ["Apache-2.0"] and not is_notice and not shared:
             continue
-        found.append((inside.as_posix(), "\n".join(line.rstrip() for line in text.splitlines())))
-    return found
+        beside = path.parent.iterdir() if NAMES_AUTHORS.search(text) else []
+        for kept in [path, *(other for other in beside if AUTHORS_FILE.match(other.name))]:
+            whole = text if kept == path else kept.read_text(encoding="utf-8", errors="replace").strip()
+            found[kept.relative_to(folder).as_posix()] = "\n".join(line.rstrip() for line in whole.splitlines())
+    return sorted(found.items())
+
+
+def readme_credit(folder: pathlib.Path) -> str:
+    """The copyright line in a crate's readme.
+
+    Input: the crate's folder. Returns the first one, from its sign or word
+    on and with Markdown links as their text, or an empty string.
+    """
+    for path in sorted(folder.glob("README*")):
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            found = CREDIT.search(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line))
+            if found:
+                return found.group().strip()
+    return ""
 
 
 def cargo(*arguments: str) -> str:
@@ -255,7 +280,9 @@ def crates(names: set[tuple[str, str]]) -> list[Crate]:
         used = choose(package["license"])
         folder = pathlib.Path(package["manifest_path"]).parent
         source = package["repository"] or f"https://crates.io/crates/{package['name']}"
-        found.append(Crate(*key, package["license"], used, source, licence_texts(folder, used), package["authors"]))
+        texts = licence_texts(folder, used)
+        credit = "" if texts else readme_credit(folder)
+        found.append(Crate(*key, package["license"], used, source, texts, package["authors"], credit))
     if seen != names:
         raise ValueError(f"cargo metadata does not know {sorted(names - seen)}")
     return sorted(found, key=lambda crate: (crate.name, crate.version))
@@ -265,8 +292,8 @@ def render(listed: list[Crate]) -> str:
     """Write the notices.
 
     Input: the crates. Returns the document: a table of all of them, the
-    crates whose text is missing with their authors and the MIT licence's
-    wording, and every distinct licence text once under the names of the
+    crates whose text is missing with their copyright line or else their
+    authors and the MIT licence's wording, and every distinct licence text once under the names of the
     crates that carry it.
     """
     out = [
@@ -288,11 +315,12 @@ def render(listed: list[Crate]) -> str:
     beside = {"Apache-2.0", "MPL-2.0"}
     missing = [crate for crate in listed if not crate.texts and not beside.issuperset(crate.used)]
     out += ["", "## Without a licence file", "", "These crates name their licence but carry no copy of its text:", ""]
-    out += [
-        f"- {crate.name} {crate.version} ({' and '.join(crate.used)})"
-        + (f", by {', '.join(re.sub(r' *<[^>]*>', '', author) for author in crate.authors)}" if crate.authors else "")
-        for crate in missing
-    ] or ["None."]
+    for crate in missing:
+        authors = ", ".join(re.sub(r" *<[^>]*>", "", author) for author in crate.authors)
+        credit = crate.credit or (f"by {authors}" if authors else "")
+        out.append(f"- {crate.name} {crate.version} ({' and '.join(crate.used)})" + (f", {credit}" if credit else ""))
+    if not missing:
+        out.append("None.")
     if any("MIT" in crate.used for crate in missing):
         out += ["", "The MIT licence says:", "", "```text", MIT_TEXT, "```"]
     owners: dict[str, list[str]] = {}

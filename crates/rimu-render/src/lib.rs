@@ -9,6 +9,7 @@
 //!   through a [`FragmentTranslator`], leaving the markup to the sender.
 //! * [`Layout::Simplified`] drops the sender's layout and styles, so the mail is
 //!   shown in the reader's font and colours.
+//! * [`shown_html`] is received HTML without what the reader does not see.
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
 //! * [`pasted_tables_markdown`] turns pasted HTML that holds a table into Markdown.
 //! * [`html_to_markdown`] turns the HTML of a draft written elsewhere into Markdown.
@@ -27,6 +28,7 @@ mod images;
 mod links;
 mod markdown;
 mod matches;
+mod open_items;
 mod pasted;
 mod plain_markdown;
 mod quoted_text;
@@ -48,6 +50,7 @@ pub use header_markdown::{header_heading, header_item, header_people, HeaderPers
 pub use links::{clean_link, CleanedLink, TRACKING_PARAMETERS, TRACKING_PARAMETER_PREFIXES};
 pub use markdown::{markdown_preview, markdown_to_email, EmailBody};
 pub use matches::MatchFinder;
+pub use open_items::{open_list_items, OpenListItem};
 pub use pasted::pasted_tables_markdown;
 pub use quotes::{Quotes, QUOTE_CLOSE, QUOTE_OPEN_PREFIX, QUOTE_OPEN_SUFFIX, QUOTE_OPEN_SUFFIX_SHOWN};
 
@@ -60,8 +63,8 @@ pub mod header_labels {
     pub use crate::quotes::{DATE_LABELS, FORWARD_PHRASES, FROM_LABELS, SUBJECT_LABELS};
 }
 pub use sanitize::{
-    render_html, render_html_marked, render_html_translated, sanitize_for_sending, BlockedTracker, ContentPolicy,
-    Layout, RemoteContent, RenderedHtml, SendableHtml,
+    render_html, render_html_marked, render_html_translated, sanitize_for_sending, shown_html, BlockedTracker,
+    ContentPolicy, Layout, RemoteContent, RenderedHtml, SendableHtml,
 };
 pub use scheme::ColorSupport;
 pub use trackers::{ListError, ListSource, SharedTrackerList, TrackerList};

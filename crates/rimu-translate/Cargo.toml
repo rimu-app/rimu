@@ -18,6 +18,8 @@ serde_json.workspace = true
 # Model files are served gzipped and pinned by SHA-256 (the hash Mozilla's registry publishes).
 flate2 = "1"
 sha2 = "0.10"
+# The character sets of the two Chinese scripts; the mail parser uses it too.
+encoding_rs = "0.8"
 # Language detection from trigrams: small, no model files, about 70 languages.
 whatlang = "0.16"
 

@@ -220,6 +220,18 @@ pub fn render_html_translated(
     }
 }
 
+/// The part of received HTML that the reader sees.
+///
+/// Input: the raw HTML. Returns a safe fragment without what never shows:
+/// scripts, styles, the title, and the text the sender hid, such as preview
+/// text for a message list (see `crate::simplify` for what counts as hidden).
+/// The sender's layout is dropped too. Made for reading the text, not for
+/// showing: images keep their addresses.
+pub fn shown_html(html: &str) -> String {
+    let sanitized = build_sanitizer(Arc::new(AtomicBool::new(false)), CidImages::Local).clean(html).to_string();
+    simplify(&sanitized)
+}
+
 /// HTML made safe to send on inside another message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendableHtml {

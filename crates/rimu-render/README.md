@@ -29,6 +29,8 @@ Markdown source. Raw HTML is escaped, except `<br>` inside a table cell.
 edit. Colours and fonts are lost, words never. `pasted_tables_markdown` does
 this for a pasted data table.
 
+`open_list_items` tells which list items the next line of a draft can belong to.
+
 ## Security model
 
 There are two layers. The sanitizer (an `ammonia` allow-list) removes active
