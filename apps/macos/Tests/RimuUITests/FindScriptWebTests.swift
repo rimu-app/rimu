@@ -235,7 +235,7 @@ final class FindScriptWebTests: XCTestCase {
         XCTAssertEqual(common, FindScript.maxMatches)
         let rare: Int = await stage.count("nowhere")
         XCTAssertEqual(rare, 0)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+        XCTAssertLessThan(Date().timeIntervalSince(start), TestPace.limit(3, onGitHub: 15))
     }
 
     /// When the pane has to scroll, and where to.

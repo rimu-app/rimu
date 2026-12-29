@@ -53,20 +53,20 @@ final class ListKeyboardTests: XCTestCase {
         // A test run has no key window: the window counts as key here.
         observer.isKeyWindow = { _ in true }
         observer.attach(to: window) { reported.append($0) }
-        settle()
+        settle { !reported.isEmpty }
         XCTAssertEqual(reported, [true], "the list has the keyboard as soon as the window is known")
 
         XCTAssertTrue(window.makeFirstResponder(field))
-        settle()
+        settle { reported.count > 1 }
         XCTAssertEqual(reported, [true, false], "editing a field takes it")
 
         window.makeFirstResponder(nil)
-        settle()
+        settle { reported.count > 2 }
         XCTAssertEqual(reported, [true, false, true], "ending the edit gives it back")
 
         observer.isKeyWindow = { _ in false }
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
-        settle()
+        settle { reported.count > 3 }
         XCTAssertEqual(reported, [true, false, true, false], "another window being key takes it")
 
         observer.attach(to: nil) { reported.append($0) }
@@ -75,8 +75,14 @@ final class ListKeyboardTests: XCTestCase {
         XCTAssertEqual(reported, [true, false, true, false], "a detached observer reports nothing")
     }
 
-    /// Let the observer's deferred report run.
-    private func settle() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    /// Let the observer's deferred report run: 0.05 s, or up to 10 s on a
+    /// slow Mac until the report expected has come.
+    ///
+    /// - Parameter isDone: Whether it has come; by default nothing is waited for.
+    private func settle(until isDone: () -> Bool = { true }) {
+        let deadline: Date = Date().addingTimeInterval(10)
+        repeat {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        } while !isDone() && Date() < deadline
     }
 }

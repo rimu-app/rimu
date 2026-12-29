@@ -495,13 +495,19 @@ final class DarkenWebTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertEqual(plain, source, "the same picture without a srcset gets the same replacement")
+        // Only a Retina screen picks the picture of the srcset; any other shows the one of `src` and keeps that.
+        let isRetina: Bool = try await string("String(window.devicePixelRatio)", in: dark.webView) == "2"
         let srcset: String = try await string("String(document.getElementById('logo').getAttribute('srcset'))", in: dark.webView)
-        XCTAssertTrue(srcset.hasPrefix("data:image/png;base64,") && srcset.hasSuffix(" 2x"), "the 2x density is kept")
+        if isRetina {
+            XCTAssertTrue(srcset.hasPrefix("data:image/png;base64,") && srcset.hasSuffix(" 2x"), "the 2x density is kept")
+        } else {
+            XCTAssertEqual(srcset, "null")
+        }
         let plainSrcset: String = try await string("String(document.getElementById('plain').getAttribute('srcset'))", in: dark.webView)
         XCTAssertEqual(plainSrcset, "null")
         let size: String = try await string(
             "document.getElementById('logo').naturalWidth + 'x' + document.getElementById('plain').naturalWidth", in: dark.webView)
-        XCTAssertEqual(size, "40x80", "each is drawn at the size it had")
+        XCTAssertEqual(size, isRetina ? "40x80" : "80x80", "each is drawn at the size it had")
         let heightAfter: String = try await string("String(document.documentElement.scrollHeight)", in: dark.webView)
         XCTAssertEqual(heightAfter, heightBefore, "the layout did not move")
 

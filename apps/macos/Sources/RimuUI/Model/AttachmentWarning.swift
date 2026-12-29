@@ -121,7 +121,7 @@ public final class AttachmentWarning {
     /// The delay between the last change and the check.
     @ObservationIgnored var debounce: Duration = AttachmentWarning.defaultDebounce
     /// Waits out the debounce; tests replace it.
-    @ObservationIgnored var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    @ObservationIgnored var sleep: @Sendable (Duration) async throws -> Void = RealSleep.wait
     /// Speaks a line to VoiceOver.
     @ObservationIgnored var announce: @MainActor (String) -> Void = { Announcer.say($0) }
     /// The user's own text when the draft's Markdown holds more than what

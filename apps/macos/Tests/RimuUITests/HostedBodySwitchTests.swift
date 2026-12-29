@@ -259,6 +259,7 @@ final class HostedBodySwitchTests: XCTestCase {
         let patterns: [[Int]] = [[0, 1, 0], [1, 0, 1], [0, 1, 0, 1, 0], [0, 1, 2, 0], [2, 0, 2, 1], [0, 2, 1, 2, 0, 1, 0]]
         let gaps: [Int] = [0, 3, 10, 30, 80, 150, 300, 600]
         let repeats: Int = Int(ProcessInfo.processInfo.environment["RIMU_SWITCH_REPEATS"] ?? "") ?? 1
+        let limit: Duration = .seconds(TestPace.limit(1.5, onGitHub: 10))
         var late: [String] = []
         var wrong: [String] = []
         for _ in 0..<repeats {
@@ -275,7 +276,7 @@ final class HostedBodySwitchTests: XCTestCase {
                     let last: Int = try XCTUnwrap(pattern.last)
                     let begin: ContinuousClock.Instant = ContinuousClock.now
                     var shown: Bool = false
-                    while !shown, ContinuousClock.now - begin < .milliseconds(1500) {
+                    while !shown, ContinuousClock.now - begin < limit {
                         if let height = await measuredHeight(of: last, in: host) {
                             if abs(height - heights[last]) <= 1 {
                                 shown = true
@@ -294,7 +295,7 @@ final class HostedBodySwitchTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(server.answered, 0, "the remote pictures were asked for")
-        XCTAssertEqual(late, [], "bodies not shown and measured within 1.5 s")
+        XCTAssertEqual(late, [], "bodies not shown and measured within \(limit)")
         XCTAssertEqual(wrong, [], "bodies given a height that is not theirs (expected \(heights))")
     }
 
