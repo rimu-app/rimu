@@ -76,8 +76,10 @@ public final class PaletteModel {
     public init() {}
 
     /// The entries matching the query, best first (all in order when empty).
+    /// The palette's own command is no answer to a query: it is open.
     public var results: [PaletteEntry] {
-        PaletteMatcher.rank(entries, query: query)
+        let isAsked: Bool = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        return PaletteMatcher.rank(entries.filter { !isAsked || $0.action != .command(.openCommandPalette) }, query: query)
     }
 
     /// The highlighted entry.

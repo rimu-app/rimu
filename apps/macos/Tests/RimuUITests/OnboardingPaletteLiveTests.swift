@@ -387,6 +387,10 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         XCTAssertEqual(model.palette.results.first?.title, "Archive")
         model.palette.query = "mau"
         XCTAssertEqual(model.palette.results.first?.title, "Mark as Unread")
+        XCTAssertTrue(model.palette.entries.contains { $0.action == .command(.openCommandPalette) })
+        model.palette.query = "command pal"
+        XCTAssertFalse(
+            model.palette.results.contains { $0.action == .command(.openCommandPalette) }, "the open palette is no answer")
         model.palette.query = "zzq"
         XCTAssertTrue(model.palette.results.isEmpty)
         XCTAssertNil(PaletteMatcher.score("ab", in: "ba"))
