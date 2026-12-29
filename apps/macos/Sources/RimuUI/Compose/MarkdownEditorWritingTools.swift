@@ -3,7 +3,8 @@ import AppKit
 // Lists that Writing Tools put into the text of a message. They come as rich
 // text lists, with tabs around the bullets and numbers, which Markdown reads
 // as code. The draft gets the lines with Markdown markers (`TextListMarkers`)
-// at once. The text view gets them when Writing Tools are done: "Show
+// at once, with a blank line between a list and the text around it, which
+// Markdown would take into the list. The text view gets them when Writing Tools are done: "Show
 // Original" no longer works after an edit that is not theirs.
 
 extension NSAttributedString.Key {
@@ -15,31 +16,32 @@ extension NSAttributedString.Key {
 private struct MarkdownListStart: Hashable {
     /// The start as it was put in.
     let original: String
-    /// The Markdown to write in its place.
-    let markdown: String
+    /// The lists the line is in, the outermost first: whether each is numbered.
+    let levels: [Bool]
 }
 
 extension MarkdownEditor.Coordinator {
     /// The text for the draft: the text view's, with Markdown at the start
-    /// of the list lines that still have tabs there.
+    /// of the list lines that still have tabs there and blank lines around
+    /// the list.
     ///
     /// - Parameter textView: The text view.
     /// - Returns: The Markdown.
     func markdown(of textView: NSTextView) -> String {
-        let starts: [(range: NSRange, markdown: String)] = listStarts(in: textView)
-        guard !starts.isEmpty else {
+        let edits: [(range: NSRange, markdown: String)] = listEdits(in: textView)
+        guard !edits.isEmpty else {
             return textView.string
         }
         let text: NSMutableString = NSMutableString(string: textView.string)
-        for start in starts.reversed() {
-            text.replaceCharacters(in: start.range, with: start.markdown)
+        for edit in edits.reversed() {
+            text.replaceCharacters(in: edit.range, with: edit.markdown)
         }
         return text as String
     }
 
     /// Find the lines of rich text lists among the edited ones, before the
-    /// restyle takes their paragraph style, and note the Markdown for their
-    /// starts (`markdownListStart`).
+    /// restyle takes their paragraph style, and note which lists they are in
+    /// (`markdownListStart`).
     ///
     /// - Parameter textView: The text view, just edited.
     func noteTextLists(in textView: NSTextView) {
@@ -48,22 +50,21 @@ extension MarkdownEditor.Coordinator {
         }
         let text: NSString = textView.string as NSString
         let edited: NSRange = MarkdownStyles.restyleRange(in: textView.string, edited: editedRange, fencesChanged: false)
-        var markers: TextListMarkers = TextListMarkers()
         var location: Int = edited.location
         while location < NSMaxRange(edited) {
             let line: NSRange = text.paragraphRange(for: NSRange(location: location, length: 0))
             location = NSMaxRange(line)
             let style: NSParagraphStyle? =
                 storage.attribute(.paragraphStyle, at: line.location, effectiveRange: nil) as? NSParagraphStyle
-            guard let lists = style?.textLists, !lists.isEmpty else {
-                markers = TextListMarkers()
+            guard let levels = style?.textLists.map(\.isOrdered), !levels.isEmpty else {
                 continue
             }
-            if let start = markers.next(text.substring(with: line), levels: lists.map(\.isOrdered)) {
+            var markers: TextListMarkers = TextListMarkers()
+            if let start = markers.next(text.substring(with: line), levels: levels) {
                 let range: NSRange = NSRange(location: line.location, length: start.length)
                 storage.addAttribute(
-                    .markdownListStart,
-                    value: MarkdownListStart(original: text.substring(with: range), markdown: start.markdown), range: range)
+                    .markdownListStart, value: MarkdownListStart(original: text.substring(with: range), levels: levels),
+                    range: range)
             }
         }
     }
@@ -84,39 +85,84 @@ extension MarkdownEditor.Coordinator {
     }
 
     /// Write the Markdown in place of the starts found by `noteTextLists`,
-    /// as one edit that can be undone.
+    /// and the blank lines around the list, as one edit that can be undone.
     ///
     /// - Parameter textView: The text view.
     func writeListStarts(in textView: NSTextView) {
-        let starts: [(range: NSRange, markdown: String)] = listStarts(in: textView)
-        guard let storage = textView.textStorage, !starts.isEmpty,
+        let edits: [(range: NSRange, markdown: String)] = listEdits(in: textView)
+        guard let storage = textView.textStorage, !edits.isEmpty,
             textView.shouldChangeText(
-                inRanges: starts.map { NSValue(range: $0.range) }, replacementStrings: starts.map(\.markdown))
+                inRanges: edits.map { NSValue(range: $0.range) }, replacementStrings: edits.map(\.markdown))
         else {
             return
         }
         let body: [NSAttributedString.Key: Any] = MarkdownEditor.bodyAttributes(font: font, lineHeight: lineHeight)
         storage.beginEditing()
-        for start in starts.reversed() {
-            storage.replaceCharacters(in: start.range, with: NSAttributedString(string: start.markdown, attributes: body))
+        for edit in edits.reversed() {
+            storage.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.markdown, attributes: body))
         }
         storage.endEditing()
         textView.didChangeText()
+    }
+
+    /// What makes the rich text lists Markdown, in text order: a marker in
+    /// place of each start, and a blank line where a list touches a line
+    /// that is not an item. A line's indent follows the lines it is in, also
+    /// when those came in an earlier edit.
+    ///
+    /// - Parameter textView: The text view.
+    /// - Returns: The ranges to replace (empty ones to insert at) and the text for each.
+    private func listEdits(in textView: NSTextView) -> [(range: NSRange, markdown: String)] {
+        let starts: [(range: NSRange, start: MarkdownListStart)] = listStarts(in: textView)
+        guard !starts.isEmpty else {
+            return []
+        }
+        let text: NSString = textView.string as NSString
+        /// Whether a blank line belongs between a list and this line beside it.
+        func needsBlank(_ line: String) -> Bool {
+            !TextListMarkers.isBlank(line) && !TextListMarkers.isItem(line)
+        }
+        var edits: [(range: NSRange, markdown: String)] = []
+        var markers: TextListMarkers = TextListMarkers()
+        // Where the line after the last one looked at starts.
+        var next: Int = 0
+        for (index, found) in starts.enumerated() {
+            let location: Int = found.range.location
+            var blank: String = ""
+            if index == 0 || !TextListMarkers.isBlank(text.substring(with: NSRange(location: next, length: location - next))) {
+                markers = TextListMarkers(after: text.substring(to: location))
+                if location > 0, needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: location - 1, length: 0)))) {
+                    blank = "\n"
+                }
+            }
+            guard let marker = markers.next(found.start.original, levels: found.start.levels) else {
+                continue
+            }
+            edits.append((found.range, blank + marker.markdown))
+            next = NSMaxRange(text.paragraphRange(for: found.range))
+            let isLast: Bool = index + 1 == starts.count || starts[index + 1].range.location != next
+            if isLast, next < text.length,
+                needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: next, length: 0))))
+            {
+                edits.append((NSRange(location: next, length: 0), "\n"))
+            }
+        }
+        return edits
     }
 
     /// The starts of list lines that are to become Markdown, in text order.
     /// One that was edited since stays as it was left.
     ///
     /// - Parameter textView: The text view.
-    /// - Returns: Their ranges and the Markdown for each.
-    private func listStarts(in textView: NSTextView) -> [(range: NSRange, markdown: String)] {
+    /// - Returns: Their ranges and what was noted for each.
+    private func listStarts(in textView: NSTextView) -> [(range: NSRange, start: MarkdownListStart)] {
         guard let storage = textView.textStorage else {
             return []
         }
-        var starts: [(range: NSRange, markdown: String)] = []
+        var starts: [(range: NSRange, start: MarkdownListStart)] = []
         storage.enumerateAttribute(.markdownListStart, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             if let start = value as? MarkdownListStart, (storage.string as NSString).substring(with: range) == start.original {
-                starts.append((range, start.markdown))
+                starts.append((range, start))
             }
         }
         return starts

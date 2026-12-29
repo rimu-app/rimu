@@ -183,16 +183,22 @@ final class MarkdownEditorStylingTests: XCTestCase {
         XCTAssertEqual(textView.backgroundColor.alphaComponent, 0)
     }
 
-    /// Put a rich text list in place of the `@`, as Writing Tools do.
+    /// Put a rich text list in place of a sign, as Writing Tools do.
     ///
-    /// - Parameter textView: The editor.
-    private func putInList(_ textView: NSTextView) throws {
+    /// - Parameters:
+    ///   - textView: The editor.
+    ///   - list: The list's lines with their tabs.
+    ///   - formats: The lists the lines are in, the outermost first.
+    ///   - sign: What the list replaces.
+    private func putInList(
+        _ textView: NSTextView, _ list: String = list, formats: [NSTextList.MarkerFormat] = [.decimal], at sign: String = "@"
+    ) throws {
         let paragraph: NSMutableParagraphStyle = NSMutableParagraphStyle()
-        paragraph.textLists = [NSTextList(markerFormat: .decimal, options: 0)]
-        let range: NSRange = (textView.string as NSString).range(of: "@")
-        XCTAssertTrue(textView.shouldChangeText(in: range, replacementString: Self.list))
+        paragraph.textLists = formats.map { NSTextList(markerFormat: $0, options: 0) }
+        let range: NSRange = (textView.string as NSString).range(of: sign)
+        XCTAssertTrue(textView.shouldChangeText(in: range, replacementString: list))
         try XCTUnwrap(textView.textStorage).replaceCharacters(
-            in: range, with: NSAttributedString(string: Self.list, attributes: [.paragraphStyle: paragraph]))
+            in: range, with: NSAttributedString(string: list, attributes: [.paragraphStyle: paragraph]))
         textView.didChangeText()
         Self.spin()
     }
@@ -220,6 +226,56 @@ final class MarkdownEditorStylingTests: XCTestCase {
                 XCTAssertEqual(textView.string, "Hello\n\n\(Self.list)\n\nSam")
                 XCTAssertEqual(draft.text, markdown, "the draft never has the tabs")
             }
+        }
+    }
+
+    /// A list right between two lines gets blank lines around it, so neither
+    /// is taken into it and its first number counts. One beside items gets none.
+    func testListsAreSetApartFromTheTextAround() throws {
+        let cases: [(before: String, after: String)] = [
+            ("@\nThanks, Sam", "1. Is the pond open?\n2. Can we go by bus?\n\nThanks, Sam"),
+            ("Two questions\n@", "Two questions\n\n1. Is the pond open?\n2. Can we go by bus?"),
+            ("Two\n@\nThanks", "Two\n\n1. Is the pond open?\n2. Can we go by bus?\n\nThanks"),
+            ("1. Hello\n@\n3. Bye", "1. Hello\n1. Is the pond open?\n2. Can we go by bus?\n3. Bye"),
+        ]
+        for styles in [true, false] {
+            for (before, after) in cases {
+                let draft: Draft = Draft(text: before)
+                let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+                try putInList(textView)
+                let rich: String = textView.string
+                XCTAssertEqual(draft.text, after)
+
+                try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator).writeListStarts(in: textView)
+                Self.spin()
+                XCTAssertEqual(textView.string, after)
+                XCTAssertEqual(draft.text, after)
+                textView.undoManager?.undo()
+                XCTAssertEqual(textView.string, rich)
+                XCTAssertEqual(draft.text, after)
+            }
+        }
+    }
+
+    /// An inner line that arrives after the line it belongs to is indented
+    /// to that line's text, also when that is Markdown already.
+    func testAnInnerListArrivesAfterItsOuterLine() throws {
+        for (styles, isWritten) in [(true, false), (true, true), (false, false), (false, true)] {
+            let draft: Draft = Draft(text: "@\n#")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            try putInList(textView, "\t10.\tOuter")
+            if isWritten {
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+            }
+            try putInList(textView, "\t◦\tInner", formats: [.decimal, .circle], at: "#")
+            let markdown: String = isWritten ? "10. Outer\n\n    - Inner" : "10. Outer\n    - Inner"
+            XCTAssertEqual(draft.text, markdown)
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, markdown)
+            XCTAssertEqual(draft.text, markdown)
         }
     }
 

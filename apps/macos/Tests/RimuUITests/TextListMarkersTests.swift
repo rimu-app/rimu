@@ -35,6 +35,31 @@ final class TextListMarkersTests: XCTestCase {
         XCTAssertEqual(markdown([("\t◦\tInner", [true, false])]), ["   - Inner"], "its outer line is not there")
     }
 
+    /// A line inside a list that is Markdown already is indented to the
+    /// text of the item it belongs to.
+    func testListsGoOnAfterMarkdown() {
+        let cases: [(earlier: String, levels: [Bool], markdown: String)] = [
+            ("10. Outer\n", [true, false], "    - "), ("10. Outer\n\n", [true, false], "    - "),
+            ("- Outer\n", [false, false], "  - "), ("10. Outer\n    - Inner\n", [true, false, false], "      - "),
+            ("10. Outer\n    - Inner\n", [true, false], "    - "), ("10. Outer\n    - Inner\n", [false], "- "),
+            ("1. One\nHello\n", [true, false], "   - "), ("", [true, false], "   - "),
+        ]
+        for (earlier, levels, markdown) in cases {
+            var markers: TextListMarkers = TextListMarkers(after: earlier)
+            XCTAssertEqual(markers.next("\t◦\tInner", levels: levels)?.markdown, markdown, "\(earlier) \(levels)")
+        }
+    }
+
+    /// Items are told from other lines.
+    func testItems() {
+        for item in ["- One", "* One", "  + One", "1. One", "12) One", "\t1.\tOne", "\t\t•\tOne"] {
+            XCTAssertTrue(TextListMarkers.isItem(item), item)
+        }
+        for other in ["", "One", "-One", "1.5 km", "\tOne", "2026 was good", "**One**"] {
+            XCTAssertFalse(TextListMarkers.isItem(other), other)
+        }
+    }
+
     /// A line without a marker between tabs stays.
     func testOtherLinesStay() {
         XCTAssertEqual(markdown([("One", [true]), ("\tTwo", [false]), ("\t1.\tThree", [])]), ["One", "\tTwo", "\t1.\tThree"])
