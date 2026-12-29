@@ -476,10 +476,10 @@ keeps those that are open there, as quotes. Both fold the same body with the
 same code (`crates/rimu-render/src/quotes.rs`), so the copy needs to know how
 the message is shown: layout, remote images, search marks, translation. When a
 whole conversation is copied, a folded message that is nowhere in it stays,
-once, at the oldest message that quotes it. A quote that differs from the
-message in any word counts as another message. Whatever Markdown would read as
-more than text is escaped, and each piece is read back to check that it still
-says the same.
+once, at the oldest message that quotes it. A quote with another word or picture
+than the message counts as another message. Whatever Markdown would read as more
+than text is escaped, and each piece is read back to check that it still says
+the same.
 
 ## Tracker list
 

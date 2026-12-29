@@ -266,3 +266,28 @@ fn a_message_that_is_gone_is_an_error() {
     let gone = CopiedMessage { doc_id: other, ..messages[0].clone() };
     assert!(mail.core.copied_markdown(&[gone], &CopyScope::Message(other), &none).is_err());
 }
+
+/// Mail programs name a quoted picture anew, so its bytes tell which it is.
+#[test]
+fn a_quoted_picture_is_known_by_its_bytes() {
+    let mut mail = Mail::new();
+    let mut reply = |id: &str, name: &str, bytes: &str| {
+        let raw = format!(
+            "Message-ID: <{id}@x>\r\nFrom: Anna <anna@fair.example>\r\nSubject: Re: Plan\r\nMIME-Version: 1.0\r\n\
+             Content-Type: multipart/related; boundary=r\r\n\r\n\
+             --r\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<div>Fine.</div><blockquote type=\"cite\">\
+             <div>On 5 March 2026, Mira wrote:</div><img src=\"cid:{id}.image@x\"></blockquote>\r\n\
+             --r\r\nContent-Type: image/png; name=\"{name}\"\r\nContent-ID: <{id}.image@x>\r\n\
+             Content-Transfer-Encoding: base64\r\n\r\n{bytes}\r\n--r--\r\n"
+        );
+        mail.add(raw.as_bytes())
+    };
+    let messages = [
+        reply("a", "west.png", "iVBORw0KGgoB"),
+        reply("b", "west-again.png", "iVBORw0KGgoB"),
+        reply("c", "east.png", "iVBORw0KGgoC"),
+    ];
+    let markdown = mail.copy(&messages, conversation("Re: Plan")).markdown;
+    let has = ["west.png", "west-again.png", "east.png"].map(|name| markdown.contains(&format!("[Image: {name}]")));
+    assert_eq!(has, [true, false, true], "{markdown}");
+}

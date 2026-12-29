@@ -20,6 +20,7 @@ fn folded() -> ShownMail<'static> {
         matches: None,
         translate: None,
         open: OpenQuotes::Levels(0),
+        image_digest: &|_| None,
     }
 }
 
@@ -220,6 +221,7 @@ fn the_copy_leaves_out_exactly_what_the_view_folds() {
                             matches,
                             translate,
                             open: OpenQuotes::These(open.to_vec()),
+                            image_digest: &|_| None,
                         };
                         let document = view(&body, &shown(&[]));
                         let has_quotes = document.contains(QUOTE_OPEN_PREFIX);
@@ -370,17 +372,49 @@ fn a_quote_that_cannot_be_compared_is_kept() {
     assert!(copied[1].contains(&format!("> {FIRST}")), "{}", copied[1]);
 }
 
-/// A quoted picture without words cannot be told from another one.
+/// The quoted text has to stand in the other message in one piece.
+#[test]
+fn a_quote_without_a_word_of_the_message_is_kept() {
+    let first = Body::Text("We must not ship on Friday.\n".to_string());
+    let reply = |quoted: &str| Body::Text(format!("Agreed.\n\nOn 5 Nov 2026, Alex wrote:\n{quoted}\n"));
+    let copied = |quoted: &str| conversation(&[(&first, &folded()), (&reply(quoted), &folded())])[1].clone();
+    for changed in ["> We must\n> ship on Friday.", "> We must ship on Friday.", "> ship on Friday."] {
+        assert!(copied(changed).contains("ship on Friday."), "{changed}");
+    }
+    assert_eq!(copied("> We must not\n> ship on Friday."), "Agreed.");
+}
+
+/// A quoted picture without words is known by the picture.
 #[test]
 fn a_quoted_picture_is_kept_once_in_a_conversation() {
-    let mail = |answer: &str| {
+    let mail = |answer: &str, source: &str| {
         Body::Html(format!(
             "<div>{answer}</div><blockquote type=\"cite\"><div>On 5 Nov 2026, Mira wrote:</div>\
-             <img src=\"cid:plan@x\"></blockquote>"
+             <img src=\"{source}\" alt=\"{source}\"></blockquote>"
         ))
     };
-    let (one, two, shown) = (mail("Fine."), mail("Thanks."), folded());
-    let copied = conversation(&[(&one, &shown), (&two, &shown)]);
-    assert!(copied[0].contains("[Image]"), "{}", copied[0]);
-    assert_eq!(copied[1], "Thanks.");
+    // The mails hold the same picture as `west@a` and `west@b`.
+    let digest = |id: &str| id.split_once('@').map(|(picture, _)| picture.to_string()).filter(|_| id != "gone@x");
+    let shown = ShownMail { image_digest: &digest, ..folded() };
+    let has_second = |one: &str, two: &str| {
+        let copied = conversation(&[(&mail("Fine.", one), &shown), (&mail("Thanks.", two), &shown)]);
+        assert!(copied[0].contains("[Image"), "{}", copied[0]);
+        assert!(copied[1].starts_with("Thanks."), "{}", copied[1]);
+        copied[1].contains("[Image")
+    };
+    for (one, two, are_same) in [
+        ("cid:west@a", "cid:west@b", true),
+        ("cid:west@a", "cid:east@b", false),
+        ("cid:gone@x", "cid:gone@x", true),
+        ("cid:gone@x", "cid:west@a", false),
+        ("https://cdn.fair.example/west.png", "https://cdn.fair.example/west.png", true),
+        ("https://cdn.fair.example/west.png", "https://cdn.fair.example/east.png", false),
+        ("https://cdn.fair.example/w.png", "https://ci3.proxy.example/x=s0#https://cdn.fair.example/w.png", true),
+    ] {
+        assert_eq!(has_second(one, two), !are_same, "{one} and {two}");
+    }
+    let open = ShownMail { open: OpenQuotes::Levels(1), ..folded() };
+    let open = ShownMail { image_digest: &digest, ..open };
+    let copied = conversation(&[(&mail("Fine.", "cid:west@a"), &shown), (&mail("Thanks.", "cid:east@b"), &open)]);
+    assert!(copied.iter().all(|mail| mail.contains("[Image")), "{copied:?}");
 }

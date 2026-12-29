@@ -33,7 +33,8 @@ pub use compose::{
     OutgoingMessage,
 };
 pub use display::{
-    attachment_data, display_body, inline_part, listed_attachment_data, AttachmentData, DisplayBody, InlinePart,
+    attachment_data, display_body, inline_part, inline_part_digest, listed_attachment_data, AttachmentData,
+    DisplayBody, InlinePart,
 };
 pub use encrypted::{encrypted_message, is_encrypted, EncryptedMessage};
 pub use header_list::{header_list, HeaderField};

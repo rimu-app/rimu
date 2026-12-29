@@ -7,7 +7,7 @@
 //! else in it. `Bcc` is never read. An encrypted message is copied as it
 //! reads when it was opened; for one that was not, a line says so.
 
-use rimu_mime::{display_body, no_extract, parse_message, DisplayBody};
+use rimu_mime::{display_body, inline_part_digest, no_extract, parse_message, DisplayBody};
 use rimu_model::{Address, DocId, ParsedAttachment};
 use rimu_render::{
     header_heading, header_item, header_people, missing_quotes, translate_plain_text, CopiedText, CopyOptions,
@@ -209,6 +209,7 @@ impl Core {
             matches,
             translate: message.translated_from.as_ref().map(|_| translate),
             open: shown.open.clone(),
+            image_digest: &|id| inline_part_digest(&raw, id),
         };
         let text = match display_body(&raw) {
             Some(DisplayBody::Html(html)) => CopiedText::from_html(&html, &self.tracker_lists().current().0, &shown),

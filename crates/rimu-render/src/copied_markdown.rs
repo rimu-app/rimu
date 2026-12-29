@@ -20,12 +20,13 @@ use crate::draft_markdown::{
 };
 use crate::matches::{mark_body, MatchFinder, MARK_CLASS};
 use crate::plain_markdown::{plain_to_markdown, QuotedLine};
-use crate::quoted_text::{introduction, is_in_conversation, shows_address, OwnText};
+use crate::quoted_text::{introduction, is_in_conversation, shows_address, OwnText, Picture};
 use crate::quotes::{fold_html_with, plain_folding, without_marks, Forwards, FORWARD_LEVEL, LINE_ELEMENTS};
 use crate::sanitize::{body_for_copying, Layout, RemoteContent};
 use crate::simplify::{declarations, parse, simplify, write_nodes, Element, Node};
 use crate::trackers::TrackerList;
 use crate::translate::{translate_body, translate_plain_text, FragmentTranslator};
+use crate::url::{cid_for_sending, is_cid_url, is_remote_url};
 
 /// The attribute the folding writes a quote's level in.
 const LEVEL: &str = "data-rimu-level";
@@ -69,6 +70,10 @@ pub struct ShownMail<'a> {
     pub translate: Option<&'a FragmentTranslator<'a>>,
     /// The quotes that are open.
     pub open: OpenQuotes,
+    /// What tells an inline image from others, by its content id: a digest of
+    /// its bytes, or `None` when the mail does not hold it. Only a
+    /// conversation needs it ([`missing_quotes`]).
+    pub image_digest: &'a dyn Fn(&str) -> Option<String>,
 }
 
 /// How a mail is written; see [`CopiedText::to_markdown`].
@@ -96,8 +101,8 @@ pub struct CopiedText {
 struct Quote {
     /// Its lines as they were written, without the quotes inside it.
     lines: Vec<String>,
-    /// How many pictures it has.
-    pictures: usize,
+    /// Its pictures.
+    pictures: Vec<Picture>,
     /// Whether it shows: it is open, and so is every quote around it.
     is_open: bool,
 }
@@ -140,15 +145,15 @@ impl CopiedText {
         let clean = body_for_copying(html, shown.remote_content, trackers);
         let original = folded_html(&clean, shown, None);
         let own = Lines::of(&original);
-        let pictures = own.pictures;
+        let pictures = pictures(&own.images, shown);
         let mut quotes = Vec::new();
-        collect_quotes(&original, &shown.open, true, &mut quotes);
+        collect_quotes(&original, shown, true, &mut quotes);
         let nodes = match shown.translate {
             None => original,
             Some(translate) => {
                 let translated = folded_html(&clean, shown, Some(translate));
                 let mut found = Vec::new();
-                collect_quotes(&translated, &shown.open, true, &mut found);
+                collect_quotes(&translated, shown, true, &mut found);
                 // Translated labels can be folded otherwise. A quote is then
                 // known by its translation only.
                 if found.len() != quotes.len() {
@@ -185,7 +190,7 @@ impl CopiedText {
                 translated
             }
         };
-        CopiedText { own: OwnText::new(&own, 0), quotes, body: Body::Plain(parts) }
+        CopiedText { own: OwnText::new(&own, Vec::new()), quotes, body: Body::Plain(parts) }
     }
 
     /// Writes the mail as Markdown.
@@ -214,7 +219,7 @@ impl CopiedText {
 /// (`crate::quoted_text`). In doubt it stays, at the first message that
 /// has it. Returns the places of the quotes that stay, message by message.
 pub fn missing_quotes(messages: &[&CopiedText]) -> Vec<Vec<usize>> {
-    let own_text = |quote: &Quote| OwnText::new(&said(quote), quote.pictures);
+    let own_text = |quote: &Quote| OwnText::new(&said(quote), quote.pictures.clone());
     // The quotes the copy has already, beginning with those open on screen.
     let mut copied: Vec<OwnText> =
         messages.iter().flat_map(|mail| &mail.quotes).filter(|quote| quote.is_open).map(own_text).collect();
@@ -222,15 +227,12 @@ pub fn missing_quotes(messages: &[&CopiedText]) -> Vec<Vec<usize>> {
     for (index, mail) in messages.iter().enumerate() {
         let mut stay = Vec::new();
         for (place, quote) in mail.quotes.iter().enumerate().filter(|(_, quote)| !quote.is_open) {
-            let is_known = if said(quote).is_empty() {
-                // Pictures alone do not tell which message it is.
-                quote.pictures == 0 || copied.contains(&own_text(quote))
-            } else {
-                let others = messages.iter().enumerate().filter(|(other, _)| *other != index).map(|(_, m)| &m.own);
-                let others: Vec<&OwnText> = others.chain(&copied).collect();
-                is_in_conversation(&quote.lines, quote.pictures, &others)
-            };
-            if !is_known {
+            if quote.pictures.is_empty() && said(quote).is_empty() {
+                continue;
+            }
+            let others = messages.iter().enumerate().filter(|(other, _)| *other != index).map(|(_, m)| &m.own);
+            let others: Vec<&OwnText> = others.chain(&copied).collect();
+            if !is_in_conversation(&quote.lines, &quote.pictures, &others) {
                 stay.push(place);
                 copied.push(own_text(quote));
             }
@@ -316,27 +318,44 @@ fn numbered(nodes: Vec<Node>, next: &mut usize) -> Vec<Node> {
 
 /// Collects the folded quotes in nodes.
 ///
-/// Inputs: the nodes, the quotes that are open, whether the nodes show, and
-/// the list, where each quote goes to its place. A quote that simplifying
-/// dropped has nothing to say.
-fn collect_quotes(nodes: &[Node], open: &OpenQuotes, is_visible: bool, quotes: &mut Vec<Quote>) {
+/// Inputs: the nodes, how the mail is shown, whether the nodes show, and the
+/// list, where each quote goes to its place. A quote that simplifying dropped
+/// has nothing to say.
+fn collect_quotes(nodes: &[Node], shown: &ShownMail<'_>, is_visible: bool, quotes: &mut Vec<Quote>) {
     for node in nodes {
         let Node::Element(element) = node else {
             continue;
         };
         let Some((level, place)) = quote_level(element).zip(quote_place(element)) else {
-            collect_quotes(&element.children, open, is_visible, quotes);
+            collect_quotes(&element.children, shown, is_visible, quotes);
             continue;
         };
         let inside = quoted_nodes(element);
-        let is_open = is_visible && open.has(place, level);
+        let is_open = is_visible && shown.open.has(place, level);
         let text = Lines::of(&inside);
         if quotes.len() <= place {
             quotes.resize(place + 1, Quote::default());
         }
-        quotes[place] = Quote { pictures: text.pictures, lines: text.done(), is_open };
-        collect_quotes(&inside, open, is_open, quotes);
+        quotes[place] = Quote { pictures: pictures(&text.images, shown), lines: text.done(), is_open };
+        collect_quotes(&inside, shown, is_open, quotes);
     }
+}
+
+/// What is known of images.
+///
+/// Inputs: their sources, and how the mail is shown. An image on the web is
+/// known by its address; one that Gmail quotes has it after the `#` of the
+/// address Gmail loads it from.
+fn pictures(sources: &[String], shown: &ShownMail<'_>) -> Vec<Picture> {
+    let known = |source: &String| {
+        if is_cid_url(source) {
+            let id = cid_for_sending(source).1;
+            return (shown.image_digest)(&id).map_or(Picture::Absent(id), Picture::Known);
+        }
+        let original = source.rsplit_once('#').map(|(_, original)| original).filter(|original| is_remote_url(original));
+        Picture::Known(original.unwrap_or(source).to_string())
+    };
+    sources.iter().map(known).collect()
 }
 
 /// Splits a plain-text mail where the reading view folds it.
@@ -371,7 +390,7 @@ fn plain_quotes(parts: &[PlainPart], open: &OpenQuotes) -> Vec<Quote> {
             PartKind::Quote(place) => {
                 around = Some(depth);
                 is_visible &= open.has(place, place + 1);
-                quotes.push(Quote { lines, pictures: 0, is_open: is_visible });
+                quotes.push(Quote { lines, pictures: Vec::new(), is_open: is_visible });
             }
         }
     }
@@ -596,8 +615,8 @@ struct Lines {
     skips_marked: bool,
     /// Whether text was passed over.
     has_marked: bool,
-    /// How many pictures there are.
-    pictures: usize,
+    /// The source of each image.
+    images: Vec<String>,
 }
 
 impl Lines {
@@ -623,7 +642,9 @@ impl Lines {
                     self.lines.push(String::new());
                 }
                 Node::Element(element) => {
-                    self.pictures += usize::from(element.name == "img");
+                    if element.name == "img" {
+                        self.images.push(element.attribute("src").unwrap_or_default().trim().to_string());
+                    }
                     let name = element.name.as_str();
                     let breaks = LINE_ELEMENTS.contains(&name) || matches!(name, "br" | "hr" | "td" | "th" | "details");
                     if breaks {

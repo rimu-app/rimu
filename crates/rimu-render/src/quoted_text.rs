@@ -2,17 +2,19 @@
 //!
 //! A conversation is copied without the messages its mails quote, unless one
 //! is nowhere else in it. That must not lose a word: a quote counts as a
-//! message of the conversation only when every line of it is found, in order,
-//! in one of them. A line that is not (an answer written into the quoted
-//! text, a warning a mail server added) makes the whole quote another one.
+//! message of the conversation only when one of them has the quoted text in
+//! one piece, whole lines or sentences of it. A word more, less
+//! or other (an answer written into the quoted text, a warning a mail server
+//! added) makes the whole quote another one.
 //!
 //! The same text differs from mail to mail in its line breaks, quote marks,
 //! and punctuation, so words are compared: runs of letters and digits in lower
 //! case, a number with its signs (`-1.5`, `$20`, `> 10`, `10:30`). The
 //! addresses in a line, shown or behind a link, must stand between the same
 //! words in the other message, without their tracking parameters. A line that
-//! has none may lack them, as plain text does. A line with neither (a lone "?") counts as not
-//! found, and so does a quote with more pictures than the message.
+//! has none may lack them, as plain text does. A line with neither (a lone
+//! "?") counts as not found. The other message must have the quote's pictures
+//! too ([`Picture`]).
 
 use crate::links::clean_link;
 use crate::quotes::{is_forward_phrase, starts_with_label, DATE_LABELS, FROM_LABELS, RECIPIENT_LABELS, SUBJECT_LABELS};
@@ -33,78 +35,101 @@ const SIGNS: &[char] = &[
 /// Characters inside words that show nothing.
 const INVISIBLE: &[char] = &['\u{ad}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'];
 
+/// A picture, as far as it can be told from another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Picture {
+    /// One with this digest, or at this address.
+    Known(String),
+    /// One the mail names by this content id and does not hold.
+    Absent(String),
+}
+
 /// What one message says itself, without the messages it quotes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct OwnText {
     /// Its words, each with a space before it, and one at the end.
     words: String,
+    /// Where its lines and sentences start and end: indexes in `words` of the
+    /// space there.
+    edges: Vec<usize>,
     /// The web addresses it shows or links to, in order, each with the index
     /// in `words` of the space it stands at.
     addresses: Vec<(usize, String)>,
-    /// How many pictures it has.
-    pictures: usize,
+    /// Its pictures.
+    pictures: Vec<Picture>,
 }
 
 impl OwnText {
     /// Reads a message's own text.
     ///
     /// Inputs: its lines, with the address of each link after its text, and
-    /// how many pictures it has.
-    pub(crate) fn new(lines: &[String], pictures: usize) -> OwnText {
+    /// its pictures.
+    pub(crate) fn new(lines: &[String], pictures: Vec<Picture>) -> OwnText {
         let mut words = String::from(" ");
+        let mut edges = vec![0];
         let mut addresses: Vec<(usize, String)> = Vec::new();
         for line in lines {
             let line = Line::of(line);
             let at = words.len() - 1;
+            edges.extend(line.sentences.iter().map(|&before| at + length(&line.words[..before])));
             addresses.extend(line.addresses.into_iter().map(|(before, url)| (at + length(&line.words[..before]), url)));
             for word in line.words {
                 words.push_str(&word);
                 words.push(' ');
             }
+            edges.push(words.len() - 1);
         }
-        OwnText { words, addresses, pictures }
+        edges.dedup();
+        OwnText { words, edges, addresses, pictures }
     }
 
-    /// Whether the message has every one of these lines, in their order.
+    /// Whether the message has these lines in one piece. They may be wrapped
+    /// otherwise, but the first starts and the last ends where a line or a
+    /// sentence of the message does.
     fn has(&self, lines: &[Line]) -> bool {
-        let mut from = Place::default();
-        lines.iter().all(|line| {
-            let mut found = self.find(&line.words, &line.addresses, from).map(|(_, end)| end);
-            if found.is_none() && line.is_numbered && line.words.len() > 1 {
-                // The number of a list item is not part of the text of an HTML
-                // mail. Where the message has another number, that one counts.
-                let has_number = |at: usize| self.words[..at].ends_with(|c: char| c.is_ascii_digit());
-                let addresses: Vec<(usize, String)> =
-                    line.addresses.iter().map(|(before, url)| (before.saturating_sub(1), url.clone())).collect();
-                found = self
-                    .find(&line.words[1..], &addresses, from)
-                    .filter(|&(start, _)| !has_number(start))
-                    .map(|(_, end)| end);
-            }
-            from = found.unwrap_or(from);
-            found.is_some()
+        self.edges.iter().any(|&start| {
+            let start = Place { word: start, address: 0 };
+            let end = lines.iter().try_fold(start, |from, line| self.after(line, from));
+            end.is_some_and(|end| self.edges.contains(&end.word))
         })
     }
 
-    /// Looks for a line from a place on.
+    /// The place after a line, if the line stands at a place.
+    fn after(&self, line: &Line, from: Place) -> Option<Place> {
+        self.after_words(&line.words, &line.addresses, from).or_else(|| {
+            // The number of a list item is not part of the text of an HTML mail.
+            let words = line.words.get(1..).filter(|words| line.is_numbered && !words.is_empty())?;
+            let addresses: Vec<(usize, String)> =
+                line.addresses.iter().map(|(before, url)| (before.saturating_sub(1), url.clone())).collect();
+            self.after_words(words, &addresses, from)
+        })
+    }
+
+    /// The place after words and addresses, if they stand at a place.
     ///
-    /// Inputs: its words, its addresses, each with the number of words before
-    /// it, and the place. A line without words has to be right there. Returns
-    /// where it starts and the place after it.
-    fn find(&self, words: &[String], addresses: &[(usize, String)], from: Place) -> Option<(usize, Place)> {
-        if words.is_empty() {
-            let address = self.addresses_at(from.word, words, addresses, from.address)?;
-            return (!addresses.is_empty()).then_some((from.word, Place { address, ..from }));
+    /// Inputs: the words, the addresses, each with the number of words before
+    /// it, and the place.
+    fn after_words(&self, words: &[String], addresses: &[(usize, String)], from: Place) -> Option<Place> {
+        if words.is_empty() && addresses.is_empty() {
+            return None;
         }
-        let wanted = format!(" {} ", words.join(" "));
-        let mut search = from.word;
-        while let Some(start) = self.words[search..].find(&wanted).map(|at| search + at) {
-            if let Some(address) = self.addresses_at(start, words, addresses, from.address) {
-                return Some((start, Place { word: start + wanted.len() - 1, address }));
-            }
-            search = start + 1;
-        }
-        None
+        let wanted: String = words.iter().map(|word| format!(" {word}")).collect();
+        self.words[from.word..].strip_prefix(&wanted)?.starts_with(' ').then_some(())?;
+        let address = self.addresses_at(from.word, words, addresses, from.address)?;
+        Some(Place { word: from.word + wanted.len(), address })
+    }
+
+    /// Whether the message has the pictures of a quote.
+    ///
+    /// Inputs: the pictures, and whether the quote has text that the message
+    /// has too: for a picture that is missing it is then enough that there is
+    /// one.
+    fn has_pictures(&self, pictures: &[Picture], has_text: bool) -> bool {
+        pictures.len() <= self.pictures.len()
+            && pictures.iter().all(|picture| match picture {
+                Picture::Known(_) => self.pictures.contains(picture),
+                Picture::Absent(_) => has_text || self.pictures.contains(picture),
+            })
     }
 
     /// Whether the addresses of a line stand where its words were found.
@@ -146,14 +171,16 @@ fn length(words: &[String]) -> usize {
 /// Whether one of the other messages has all a quote says.
 ///
 /// Inputs: the lines of the quote, without the messages quoted inside it and
-/// written as for [`OwnText::new`], how many pictures it has, and what the
-/// other messages say. The lines that introduce the quote are
-/// not compared. A quote without any words is not found.
-pub(crate) fn is_in_conversation(quote: &[String], pictures: usize, others: &[&OwnText]) -> bool {
+/// written as for [`OwnText::new`], its pictures, and what the other messages
+/// say. The lines that introduce the quote are not compared. A quote with
+/// neither text nor pictures is not found.
+pub(crate) fn is_in_conversation(quote: &[String], pictures: &[Picture], others: &[&OwnText]) -> bool {
     let shown: Vec<&String> = quote.iter().filter(|line| !line.trim().is_empty()).collect();
     let lines: Vec<Line> =
         shown[introduction(&shown)..].iter().map(|line| Line::of(line)).filter(|line| !line.is_rule).collect();
-    !shown.is_empty() && others.iter().any(|other| pictures <= other.pictures && other.has(&lines))
+    let has_text = !lines.is_empty();
+    (has_text || !pictures.is_empty())
+        && others.iter().any(|other| other.has_pictures(pictures, has_text) && other.has(&lines))
 }
 
 /// How many lines introduce a quoted message: "On … wrote:", or a header
@@ -194,6 +221,8 @@ struct Line {
     words: Vec<String>,
     /// The web addresses in it, each with the number of words before it.
     addresses: Vec<(usize, String)>,
+    /// How many words there are up to the end of each sentence.
+    sentences: Vec<usize>,
     /// Whether it starts like an item of a numbered list: `2. ` or `2) `.
     is_numbered: bool,
     /// Whether it only draws something: a rule, a bullet, quote marks.
@@ -219,6 +248,9 @@ impl Line {
             let at = address_start(part).unwrap_or(part.len());
             let (part, address) = part.split_at(at);
             let mut word = String::new();
+            let ends_sentence = part
+                .trim_end_matches([')', '"', '\'', '\u{201d}', '\u{2019}', '*', '_'])
+                .ends_with(['.', '?', '!', '\u{2026}']);
             let part: Vec<char> = part.chars().filter(|c| !INVISIBLE.contains(c)).collect();
             for (index, &c) in part.iter().enumerate() {
                 let stands_alone = is_unspaced(c) || is_picture(c);
@@ -233,10 +265,14 @@ impl Line {
                     line.words.push(c.to_string());
                 }
                 has_mark |= "?!+:;()".contains(c);
+                line.sentences.extend("。！？".contains(c).then_some(line.words.len()));
             }
             if !word.is_empty() {
                 line.words.push(word);
             }
+            // `2.` numbers an item of a list.
+            let is_number = line.words.last().is_some_and(|word| word.chars().all(|c| c.is_ascii_digit()));
+            line.sentences.extend((ends_sentence && !is_number).then_some(line.words.len()));
             line.addresses.extend((!address.is_empty()).then(|| (line.words.len(), plain_address(address))));
         }
         line.is_rule = line.words.is_empty() && line.addresses.is_empty() && !has_mark;
@@ -332,7 +368,7 @@ mod tests {
 
     /// Whether a message with this text has a quote.
     fn found(quote: &str, message: &str) -> bool {
-        is_in_conversation(&lines(quote), 0, &[&OwnText::new(&lines(message), 0)])
+        is_in_conversation(&lines(quote), &[], &[&OwnText::new(&lines(message), Vec::new())])
     }
 
     #[test]
@@ -343,9 +379,25 @@ mod tests {
              > parts: one,\n> two and three.\n>\n> 1. first\n> — Tomás",
             message
         ));
-        assert!(found("From: Tomás\nSent: Monday\nTo: Anna\nSubject: Plan\n\nthe plan is ready.", message));
-        assert!(found("2. the plan is ready", message), "the number of a list item");
-        assert!(found("今日は\n良い天気", "今日は良い天気です"), "a line can break anywhere");
+        let headers = "From: Tomás\nSent: Monday\nTo: Anna\nSubject: Plan\n\n";
+        assert!(found(&format!("{headers}the plan is ready. It has three parts:\none, two and three."), message));
+        assert!(found("On 5 Nov 2026, Tomás wrote:\n> the plan is ready.", message), "one sentence");
+        assert!(found("三つあります。", "計画はできました。三つあります。以上"), "one sentence");
+        assert!(found("1. Boxes\n2. Labels for\nthe boxes", "Boxes\nLabels for the boxes"), "a list of an HTML mail");
+        assert!(found("Thanks.\nSee you", "Thanks.\nBye.\nThanks.\nSee you"), "the second time");
+        assert!(found("今日は\n良い天気", "今日は良い\n天気"), "a line can break anywhere");
+    }
+
+    #[test]
+    fn a_word_left_out_keeps_the_quote() {
+        let message = "We must not ship on Friday.";
+        for quote in ["We must\nship on Friday.", "We must\nnot ship", "ship on Friday.", "We must\n…\nship on Friday."]
+        {
+            assert!(!found(quote, message), "{quote}");
+        }
+        assert!(found("We must\nnot ship\non Friday.", message));
+        assert!(!found("Monday.\nFriday.", "Monday.\nNot Tuesday.\nFriday."), "a line left out");
+        assert!(!found("1. Boxes\n2. Labels", "Boxes\n3\nLabels"));
     }
 
     #[test]
@@ -394,8 +446,9 @@ mod tests {
             "Monday room https://meet.example/old\nTuesday room https://meet.example/new\nRoom https://a.example\n\
                      Room https://b.example or https://c.example";
         assert!(found(rooms, rooms));
-        assert!(found("Tuesday room\n<https://meet.example/new>\nRoom https://b.example", rooms));
+        assert!(found("Tuesday room\n<https://meet.example/new>\nRoom https://a.example", rooms));
         assert!(found("Monday room\nTuesday room", rooms), "plain text without the addresses");
+        assert!(found("https://meet.example/old\nTuesday room", "https://meet.example/old\nTuesday room"));
         for changed in [
             "Monday room https://meet.example/new",
             "Monday room\n<https://meet.example/new>\nTuesday room",
@@ -409,10 +462,25 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_more_keeps_the_quote() {
-        let message = OwnText::new(&lines("Look"), 1);
-        assert!(is_in_conversation(&lines("Look"), 1, &[&message]));
-        assert!(!is_in_conversation(&lines("Look"), 2, &[&message]));
+    fn another_picture_keeps_the_quote() {
+        let pictures = |names: &str| -> Vec<Picture> {
+            let picture = |name: &str| match name {
+                "absent" => Picture::Absent(name.to_string()),
+                _ => Picture::Known(name.to_string()),
+            };
+            names.split_whitespace().map(picture).collect()
+        };
+        let found = |text: &str, quote: &str, message: &str| {
+            is_in_conversation(&lines(text), &pictures(quote), &[&OwnText::new(&lines("Look"), pictures(message))])
+        };
+        for text in ["Look", "On 5 Nov 2026, Mira wrote:", ""] {
+            assert!(found(text, "west", "east west"), "{text}");
+            assert!(!found(text, "west", "east"), "{text}");
+            assert!(!found(text, "west west", "west"), "one more: {text}");
+            assert!(found(text, "absent", "absent"), "{text}");
+            assert!(!found(text, "absent", ""), "{text}");
+            assert_eq!(found(text, "absent", "west"), text == "Look", "{text}");
+        }
     }
 
     #[test]

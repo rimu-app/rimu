@@ -25,6 +25,7 @@ fn shown(is_forward: bool) -> ShownMail<'static> {
         matches: None,
         translate: None,
         open: OpenQuotes::Levels(0),
+        image_digest: &|_| None,
     }
 }
 
