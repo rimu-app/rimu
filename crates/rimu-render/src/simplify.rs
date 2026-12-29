@@ -166,7 +166,7 @@ struct HiddenSelector {
 /// The class or id of a selector.
 #[derive(Debug, PartialEq, Eq)]
 enum SelectorName {
-    /// A class, lower-case.
+    /// A class. Case counts, as in the document of the sender's layout.
     Class(String),
     /// An id.
     Id(String),
@@ -177,9 +177,9 @@ impl HiddenSelector {
     fn matches(&self, element: &Element) -> bool {
         self.element.as_ref().is_none_or(|name| *name == element.name)
             && match &self.name {
-                SelectorName::Class(name) => element.attribute("class").is_some_and(|classes| {
-                    classes.split_ascii_whitespace().any(|class| name.eq_ignore_ascii_case(class))
-                }),
+                SelectorName::Class(name) => element
+                    .attribute("class")
+                    .is_some_and(|classes| classes.split_ascii_whitespace().any(|class| class == name)),
                 SelectorName::Id(name) => element.attribute("id").is_some_and(|id| id == name),
             }
     }
@@ -333,7 +333,7 @@ fn hidden_selectors(css: &str) -> Vec<HiddenSelector> {
                 !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
             };
             let name = if let Some(class) = named.strip_prefix('.').filter(|name| is_name(name)) {
-                SelectorName::Class(class.to_ascii_lowercase())
+                SelectorName::Class(class.to_string())
             } else if let Some(id) = named.strip_prefix('#').filter(|name| is_name(name)) {
                 SelectorName::Id(id.to_string())
             } else {
@@ -914,10 +914,11 @@ mod tests {
 
     #[test]
     fn a_rule_for_one_element_hides_no_other() {
-        let css = "<style>DIV.Message, div#top { display: none }</style>";
+        let css = "<style>DIV.message, div#top { display: none }</style>";
         for (body, shown) in [
             ("<p class=\"message\">Hello</p>", true),
             ("<p id=\"top\">Hello</p>", true),
+            ("<div class=\"Message\">Hello</div>", true),
             ("<div class=\"note message\">Hello</div>", false),
             ("<div id=\"top\">Hello</div>", false),
         ] {
