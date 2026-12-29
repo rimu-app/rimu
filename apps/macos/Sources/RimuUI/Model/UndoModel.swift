@@ -324,11 +324,11 @@ public final class UndoModel {
     ///
     /// - Parameters:
     ///   - window: How long an offer stays.
-    ///   - sleep: How to wait; defaults to `Task.sleep(for:)`.
+    ///   - sleep: How to wait; defaults to `Task.sleep(for:)` (see ``RealSleep``).
     ///   - now: The clock for the send window (tests move it).
     public init(
         window: Duration = UndoModel.defaultWindow,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        sleep: @escaping @Sendable (Duration) async throws -> Void = RealSleep.wait,
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.window = window

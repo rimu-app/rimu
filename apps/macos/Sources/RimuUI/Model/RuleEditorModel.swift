@@ -193,11 +193,11 @@ public final class RuleEditorModel {
     ///   - accounts: The accounts, in sidebar order (at least one).
     ///   - accountID: The account preselected (the one new mail is written from).
     ///   - counter: Counts the Inbox conversations a draft matches; `nil` when it cannot.
-    ///   - sleep: How to wait before counting; defaults to `Task.sleep(for:)`.
+    ///   - sleep: How to wait before counting; defaults to `Task.sleep(for:)` (see ``RealSleep``).
     public init(
         accounts: [RuleEditorAccount], accountID: Int64,
         counter: @escaping @Sendable (RuleDraftInfo) async -> UInt32?,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = RealSleep.wait
     ) {
         self.ruleID = nil
         self.originalAccountID = nil
@@ -219,11 +219,11 @@ public final class RuleEditorModel {
     ///   - rule: The rule.
     ///   - accounts: The accounts, in sidebar order.
     ///   - counter: Counts the Inbox conversations a draft matches; `nil` when it cannot.
-    ///   - sleep: How to wait before counting; defaults to `Task.sleep(for:)`.
+    ///   - sleep: How to wait before counting; defaults to `Task.sleep(for:)` (see ``RealSleep``).
     public init(
         editing rule: RuleInfo, accounts: [RuleEditorAccount],
         counter: @escaping @Sendable (RuleDraftInfo) async -> UInt32?,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = RealSleep.wait
     ) {
         self.ruleID = rule.id
         self.originalAccountID = rule.accountId

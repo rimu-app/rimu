@@ -87,10 +87,10 @@ public final class DeliveryCoordinator {
     ///   - service: The mail core.
     ///   - secrets: Where secrets come from.
     ///   - isOn: Whether it runs at all; a snapshot run has it off.
-    ///   - sleep: How to wait; defaults to `Task.sleep(for:)`.
+    ///   - sleep: How to wait; defaults to `Task.sleep(for:)` (see ``RealSleep``).
     public init(
         service: MailService, secrets: SecretStore, isOn: Bool = true,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = RealSleep.wait
     ) {
         self.service = service
         self.secrets = secrets

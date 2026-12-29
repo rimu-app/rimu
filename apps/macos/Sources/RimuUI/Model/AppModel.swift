@@ -389,7 +389,7 @@ public final class AppModel {
         activityStorage: ActivityLogStorage = MemoryActivityLogStorage(),
         storageStatsMemory: StorageStatsMemory = MemoryStorageStatsMemory(),
         themesFolder: URL? = nil,
-        deliverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        deliverySleep: @escaping @Sendable (Duration) async throws -> Void = RealSleep.wait,
         pgpKeys: PgpKeyStore = .none()
     ) {
         self.pgpKeys = pgpKeys

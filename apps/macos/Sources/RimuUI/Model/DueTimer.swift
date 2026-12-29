@@ -20,10 +20,10 @@ public final class DueTimer {
     ///
     /// - Parameters:
     ///   - now: The current time.
-    ///   - sleep: How to wait; defaults to `Task.sleep(for:)`.
+    ///   - sleep: How to wait; defaults to `Task.sleep(for:)` (see ``RealSleep``).
     public init(
         now: @escaping @MainActor () -> Date = { Date() },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = RealSleep.wait
     ) {
         self.now = now
         self.sleep = sleep
