@@ -197,7 +197,7 @@ struct MarkdownEditor: NSViewRepresentable {
         context.coordinator.font = font
         context.coordinator.lineHeight = lineHeight
         context.coordinator.stylesMarkdown = stylesMarkdown
-        if textView.string != text {
+        if context.coordinator.markdown(of: textView) != text {
             let replace: () -> Void = {
                 let selection: NSRange = textView.selectedRange()
                 textView.string = text
@@ -730,8 +730,9 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else {
                 return
             }
+            noteTextLists(in: textView)
             restyle(textView, everything: false)
-            onChange(textView.string)
+            onChange(markdown(of: textView))
         }
     }
 }
