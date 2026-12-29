@@ -85,6 +85,8 @@ final class PageBackgroundTests: XCTestCase {
             lightScheme: setting.lightScheme, surface: setting.surface, darkenedPane: setting.darkenedPane,
             theme: setting.theme, pool: pool)
         let coordinator: MessageWebView.Coordinator = view.makeCoordinator()
+        // A slow Mac may need longer than the app waits before it shows an unfinished page.
+        coordinator.patience = .seconds(60)
         let webView: MessageWebView.FittingWebView = view.makeWebView(coordinator: coordinator)
         shown = webView
         webView.setFrameSize(NSSize(width: 300, height: 200))

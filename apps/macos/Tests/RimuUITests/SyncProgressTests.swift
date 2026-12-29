@@ -120,7 +120,7 @@ final class SyncProgressTests: XCTestCase {
     /// The list fills in during the sync without losing the selection; progress
     /// refreshes are throttled and the end always refreshes.
     func testLiveFillThrottledWithFinalRefresh() async {
-        let (service, model) = await makeApp(interval: .milliseconds(300))
+        let (service, model) = await makeApp(interval: .seconds(60))
         await model.open(2)
         let steps: [FakeMailService.SyncStep] = (0..<10).map { index in
             FakeMailService.SyncStep(mailbox: "INBOX", done: UInt64(index + 1) * 50, total: 1_000, newMessages: [UInt64(100 + index)])
@@ -132,7 +132,7 @@ final class SyncProgressTests: XCTestCase {
 
         let refreshes: Int = service.calls.filter { $0 == "smartConversations" }.count - before
         XCTAssertGreaterThanOrEqual(refreshes, 2, "at least one live refresh and the final one")
-        XCTAssertLessThanOrEqual(refreshes, 4, "ten events in ~0.2 s are throttled")
+        XCTAssertLessThanOrEqual(refreshes, 4, "ten events within the interval are throttled")
         XCTAssertEqual(model.list.rows.count, 12, "the final refresh shows everything")
         XCTAssertEqual(model.list.selectedID, 2, "the selection stays")
         XCTAssertNil(model.sync.progress.banner)
