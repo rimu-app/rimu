@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +20,9 @@ MACOS = pathlib.Path(__file__).resolve().parents[2]
 ROOT = MACOS.parents[1]
 KEY_TOOL = pathlib.Path(__file__).resolve().parent / "throwaway_key.swift"
 RELEASES = "https://github.com/rimu-app/rimu/releases/download"
+
+# The version every scratch checkout has, whatever the real one is by now.
+VERSION = "0.1.0"
 
 # Stand-ins for the tools package.sh runs. Every call is logged to $STUB_LOG.
 # The one for actool fails, as the real one does, when the folder of the
@@ -125,6 +129,11 @@ class ScratchCheckout:
             shutil.copy(MACOS / "Packaging" / name, self.macos / "Packaging" / name)
         for name in ("Cargo.toml", "LICENSE", "THIRD_PARTY_NOTICES.md"):
             shutil.copy(ROOT / name, self.root / name)
+        manifest = self.root / "Cargo.toml"
+        text, found = re.subn(r'(?m)^version = ".*"', f'version = "{VERSION}"', manifest.read_text(encoding="utf-8"), count=1)
+        if found != 1:
+            raise ValueError("Cargo.toml names no version")
+        manifest.write_text(text, encoding="utf-8")
         shutil.copytree(ROOT / "LICENSES", self.root / "LICENSES")
         (self.root / ".gitignore").write_text("/target\n/apps/macos/build\n/apps/macos/.build\n", encoding="utf-8")
         self._make_built_files()
