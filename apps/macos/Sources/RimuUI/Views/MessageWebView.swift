@@ -572,12 +572,38 @@ struct MessageWebView: NSViewRepresentable {
             }
             if finishing {
                 // Shown early (`outOfPatience`): what arrived since may have changed its height.
+                finishLateLoad()
+                return
+            }
+            finishLoad()
+        }
+
+        /// Take the finish of a load that was treated as finished early. When
+        /// nothing of the document had arrived by then, the darkening ran in
+        /// the page before it, so it runs now; then the body is measured again.
+        private func finishLateLoad() {
+            guard let pane = loaded?.darkenedPane, let webView else {
                 if finished {
                     requestMeasurement()
                 }
                 return
             }
-            finishLoad()
+            let generation: Int = self.generation
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, self.generation == generation, let webView else {
+                    return
+                }
+                let summary: DarkenScript.Summary? = await DarkenScript.runIfMissing(in: webView, pane: pane)
+                guard self.generation == generation else {
+                    return
+                }
+                if self.finished {
+                    self.requestMeasurement()
+                }
+                if let candidates = summary?.candidates, !candidates.isEmpty {
+                    self.lift(candidates, generation: generation)
+                }
+            }
         }
 
         /// Do what follows the end of a load: darken the document when it is

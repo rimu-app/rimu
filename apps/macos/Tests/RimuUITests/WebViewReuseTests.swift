@@ -348,6 +348,29 @@ final class WebViewReuseTests: XCTestCase {
         XCTAssertEqual(darkenWorld as? String, "undefined", "the darkening script did not run in the second mail")
     }
 
+    /// A mail whose document has not even begun to arrive when the body runs
+    /// out of patience is darkened all the same once it is there.
+    func testAMailThatArrivesLateIsDarkened() async throws {
+        let pane: ThemeColor = BodyPaper.paneColor(in: BuiltInThemes.arctic.dark)
+        let body: String = "<div id=\"box\" style=\"background:#ffffff;color:#333333\">Quarterly figures</div>"
+        let desk: Desk = Desk(spares: 1, appearance: .darkAqua)
+        defer { desk.window.close() }
+        let first: Showing = try await present(try document(body: body), darkenedPane: pane, on: desk)
+        await close(first, on: desk)
+
+        let late: Showing = try await present(
+            try document(body: body), messageID: 2, darkenedPane: pane, patience: .zero, on: desk)
+        defer { MessageWebView.dismantleNSView(late.webView, coordinator: late.coordinator) }
+        let color: String = "document.getElementById('box') && getComputedStyle(document.getElementById('box')).backgroundColor"
+        var shown: String?
+        for _ in 0..<250 where shown == nil || shown == "rgb(255, 255, 255)" {
+            try await Task.sleep(for: .milliseconds(20))
+            shown = try? await late.webView.evaluateJavaScript(color, in: nil, contentWorld: .page) as? String
+        }
+        XCTAssertNotNil(shown, "the mail arrived")
+        XCTAssertNotEqual(shown, "rgb(255, 255, 255)", "the late mail is darkened")
+    }
+
     /// A picture of the first mail that is lifted late (its bytes arrive
     /// after the view went to the next mail) is not put into the next mail,
     /// even when that mail is darkened too and has a picture in the same place.
