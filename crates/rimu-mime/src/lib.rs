@@ -16,8 +16,10 @@ mod files;
 mod header_fields;
 mod header_list;
 mod ids;
+mod legacy_display;
 mod list_unsubscribe;
 mod parse;
+mod protect;
 mod redate;
 mod sign;
 mod signed;
@@ -46,6 +48,9 @@ pub use list_unsubscribe::{
 pub use parse::{
     no_extract, parse_message, parse_message_uncapped, Extractor, MAX_ATTACHMENT_TEXT_CHARS, MAX_BODY_CHARS,
     PREVIEW_CHARS,
+};
+pub use protect::{
+    encrypted_pgp_message, encrypted_smime_message, protected_entity, with_header_field, HIDDEN_SUBJECT,
 };
 pub use redate::redate;
 pub use sign::{signable_entity, signed_multipart};

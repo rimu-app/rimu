@@ -1,4 +1,5 @@
-//! Reading a message with the files of its `winmail.dat` in place of it.
+//! Reading a message with the files of its `winmail.dat` in place of it, and
+//! without the subject that an encrypted message repeats above its text.
 //!
 //! Every function of this crate that reads a message's parts goes through
 //! [`with_message`]. The parts, their order and with it the position each
@@ -13,7 +14,7 @@ use mail_parser::{Message, MessageParser, MessagePart, PartKind};
 
 use crate::charset::part_text;
 use crate::entity_writer::{leaf, multipart};
-use crate::signed::with_body_entity;
+use crate::legacy_display::{with_parts_replaced, without_legacy_display};
 use crate::tnef::{unpack, Unpacked, MAX_TNEF_BYTES};
 
 /// The name Outlook and Exchange give the file.
@@ -27,10 +28,18 @@ const MAX_TNEF_PARTS: usize = 8;
 /// `winmail.dat` that can be read, the files in it are parts of the message
 /// in its place, and so is the body in it when the message has none of its
 /// own. A `winmail.dat` that cannot be read or adds nothing stays as it is;
-/// one that is read only in part stays behind the files found in it.
+/// one that is read only in part stays behind the files found in it. A
+/// decrypted message is read without the lines written for programs that do
+/// not know its subject is inside (see [`crate::legacy_display`]).
 /// Returns what was read, or `None` for input that is not a message.
 pub(crate) fn with_message<T>(raw: &[u8], read: impl FnOnce(&Message<'_>) -> Option<T>) -> Option<T> {
-    let msg = MessageParser::new().parse(raw)?;
+    let parsed = MessageParser::new().parse(raw)?;
+    let plain = without_legacy_display(raw, &parsed);
+    let raw = plain.as_deref().unwrap_or(raw);
+    let msg = match &plain {
+        Some(plain) => MessageParser::new().parse(plain)?,
+        None => parsed,
+    };
     match unwrapped(raw, &msg) {
         Some(rewritten) => read(&MessageParser::new().parse(&rewritten)?),
         None => read(&msg),
@@ -112,24 +121,7 @@ fn unwrapped(raw: &[u8], msg: &Message<'_>) -> Option<Vec<u8>> {
         }
         replaced.push((part, multipart("mixed", &files)));
     }
-    if replaced.is_empty() {
-        return None;
-    }
-    if let [(part, entity)] = replaced.as_slice() {
-        if part.parent().is_none() {
-            return Some(with_body_entity(raw, entity));
-        }
-    }
-    replaced.sort_by_key(|(part, _)| part.offset_header());
-    let mut out = Vec::with_capacity(raw.len() + raw.len() / 8);
-    let mut copied = 0;
-    for (part, entity) in &replaced {
-        out.extend_from_slice(raw.get(copied..part.offset_header() as usize)?);
-        out.extend_from_slice(entity);
-        copied = part.offset_end() as usize;
-    }
-    out.extend_from_slice(raw.get(copied..)?);
-    Some(out)
+    with_parts_replaced(raw, replaced)
 }
 
 /// A `winmail.dat` that stays, as an entity of its own.

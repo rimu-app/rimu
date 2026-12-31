@@ -205,7 +205,7 @@ pub fn with_body_entity(raw: &[u8], entity: &[u8]) -> Vec<u8> {
 ///
 /// Input: a field's first line. Returns whether its name is `Subject`,
 /// ignoring ASCII case.
-fn is_subject_field(line: &[u8]) -> bool {
+pub(crate) fn is_subject_field(line: &[u8]) -> bool {
     line.len() >= 8
         && line[..7].eq_ignore_ascii_case(b"subject")
         && line[7..].iter().find(|byte| !matches!(byte, b' ' | b'\t')) == Some(&b':')
@@ -217,12 +217,18 @@ fn is_subject_field(line: &[u8]) -> bool {
 /// [`with_body_entity`], with one more thing taken from the entity: its
 /// `Subject`, when it has one. Mail programs that encrypt put the real
 /// subject inside the encryption and a placeholder ("...") outside, so
-/// the inner one is the subject to show. Nothing else comes from inside:
-/// who the message is from stays what the outer header says. Returns the
-/// message to read.
+/// the inner one is the subject to show. When the entity is a signed
+/// message (`multipart/signed`), its first part has the subject. Nothing
+/// else comes from inside: who the message is from stays what the outer
+/// header says. Returns the message to read.
 pub fn with_decrypted_entity(raw: &[u8], entity: &[u8]) -> Vec<u8> {
     let mut subject = Vec::new();
     copy_fields(entity, &mut subject, is_subject_field);
+    if subject.is_empty() {
+        if let Some(SignedMessage::Detached { content, .. }) = signed_message(entity) {
+            copy_fields(&content, &mut subject, is_subject_field);
+        }
+    }
     if subject.is_empty() {
         return with_body_entity(raw, entity);
     }
