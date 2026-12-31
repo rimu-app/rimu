@@ -31,6 +31,7 @@ fn draft(account: AccountId, subject: &str) -> Draft {
         forward_of: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     }
 }
@@ -58,6 +59,7 @@ fn a_scheduled_draft_waits_for_its_time_marked_and_dated_then() {
                 in_reply_to: None,
                 quoted: None,
                 attachments: Vec::new(),
+                encrypt: false,
                 adds_signature: None,
             },
             1,

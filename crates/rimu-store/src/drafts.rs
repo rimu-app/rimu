@@ -59,6 +59,8 @@ pub struct DraftContent {
     /// message; `None` when no choice was made and the account's settings
     /// decide.
     pub adds_signature: Option<bool>,
+    /// Whether the message goes encrypted: the writer closed the lock.
+    pub encrypt: bool,
 }
 
 /// A saved draft as shown in the drafts list.
@@ -355,7 +357,7 @@ impl Store {
                 .query_row(
                     "SELECT account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, from_address,
                             quoted_html, quoted_text, revision, adds_signature, forward_of, cancelled_sign,
-                            cancelled_footer, cancelled_anchor
+                            cancelled_footer, cancelled_anchor, encrypts
                      FROM draft WHERE id = ?1 AND (?2 IS NULL OR account_id = ?2)",
                     params![id.0, account.map(|account| account.0)],
                     |row| {
@@ -379,6 +381,7 @@ impl Store {
                             quoted,
                             attachments: Vec::new(),
                             adds_signature: row.get::<_, Option<bool>>(11)?,
+                            encrypt: row.get(16)?,
                         };
                         let kept = DraftKept {
                             forward_of: row.get::<_, Option<i64>>(12)?.map(|id| id as DocId),
@@ -785,13 +788,16 @@ pub(crate) fn write_draft(
         }
     };
     tx.execute(
-        "UPDATE draft SET from_address = ?2, quoted_html = ?3, quoted_text = ?4, adds_signature = ?5 WHERE id = ?1",
+        "UPDATE draft SET from_address = ?2, quoted_html = ?3, quoted_text = ?4, adds_signature = ?5,
+                          encrypts = ?6
+         WHERE id = ?1",
         params![
             draft.0,
             content.from,
             content.quoted.as_ref().map(|quoted| quoted.html.as_str()),
             content.quoted.as_ref().map(|quoted| quoted.text.as_str()),
-            content.adds_signature
+            content.adds_signature,
+            content.encrypt
         ],
     )?;
     let mut insert = tx.prepare_cached(
@@ -846,6 +852,7 @@ fn same_as_stored(tx: &Transaction<'_>, id: DraftId, content: &DraftContent, has
             "SELECT account_id = ?2 AND to_list = ?3 AND cc_list = ?4 AND bcc_list = ?5 AND subject = ?6
                     AND markdown = ?7 AND in_reply_to IS ?8 AND from_address IS ?9 AND quoted_html IS ?10
                     AND quoted_text IS ?11 AND (adds_signature IS ?12 OR (adds_signature IS NULL AND ?13))
+                    AND encrypts = ?14
              FROM draft WHERE id = ?1",
             params![
                 id.0,
@@ -860,7 +867,8 @@ fn same_as_stored(tx: &Transaction<'_>, id: DraftId, content: &DraftContent, has
                 content.quoted.as_ref().map(|quoted| quoted.html.as_str()),
                 content.quoted.as_ref().map(|quoted| quoted.text.as_str()),
                 content.adds_signature,
-                same_footer_as_unchosen(tx, content)?
+                same_footer_as_unchosen(tx, content)?,
+                content.encrypt
             ],
             |row| row.get(0),
         )
@@ -1018,6 +1026,7 @@ mod tests {
                 reduce_file_size: false,
                 data: data.to_vec(),
             }],
+            encrypt: false,
             adds_signature: None,
         }
     }

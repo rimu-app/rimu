@@ -96,7 +96,8 @@ fn a_removed_openpgp_key_stays_away() {
             for email in addresses {
                 let key_ids = [fingerprint[..16].to_string()];
                 let source = PgpKeySource::File;
-                let key = NewPgpKey { fingerprint, key_ids: &key_ids, email, key: b"made-up key", source };
+                let key =
+                    NewPgpKey { fingerprint, key_ids: &key_ids, email, key: b"made-up key", source, announced_at: 5 };
                 store.save_pgp_key(&key, NOW - 4, &|_| None).unwrap();
             }
         }

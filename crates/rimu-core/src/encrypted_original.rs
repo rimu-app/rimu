@@ -1,8 +1,9 @@
-//! What a reply to or a forward of encrypted mail carries of it. Rimu
-//! sends unencrypted mail only, so nothing that was inside the encryption
-//! goes into such a draft by itself: the draft starts without the original,
-//! its files and a subject that was hidden, and the user may ask for them
-//! ([`Core::encrypted_original`]).
+//! What a reply to or a forward of encrypted mail carries of it. A reply
+//! that can go encrypted to everyone starts that way, with the original in
+//! it as any reply has. In a draft that would go out unencrypted nothing that
+//! was inside the encryption is put by itself: it starts without the
+//! original, its files and a subject that was hidden, and the user may ask
+//! for them ([`Core::encrypted_original`]).
 
 use rimu_mime::{no_extract, parse_message, OutgoingAttachment};
 use rimu_model::{DocId, QuotedOriginal};
@@ -59,15 +60,28 @@ impl Core {
     /// draft holds of it.
     ///
     /// Inputs: the message the draft answers or forwards, whether the draft
-    /// carries an original apart from its text, and its Markdown. Returns
+    /// carries an original apart from its text, its Markdown and whether it
+    /// is to be encrypted. Returns
     /// true when the message is encrypted mail that opens, except for a
     /// draft that quotes in its text and carries no original (one begun in
     /// another mail program): it may hold the original there, so nothing
-    /// may be said about it. False when the message is gone.
-    pub fn draft_answers_encrypted(&self, answered: Option<DocId>, has_quoted: bool, markdown: &str) -> bool {
+    /// may be said about it. When the message is gone or does not open any
+    /// more, an original in a draft that is to be encrypted still counts as
+    /// one of encrypted mail, so that it never goes readable unnoticed;
+    /// any other draft does not.
+    pub fn draft_answers_encrypted(
+        &self,
+        answered: Option<DocId>,
+        has_quoted: bool,
+        markdown: &str,
+        encrypt: bool,
+    ) -> bool {
         let quotes_in_text = || markdown.lines().any(|line| line.trim_start().starts_with('>'));
-        answered.is_some_and(|doc_id| self.opens_encrypted(doc_id).unwrap_or(false))
-            && (has_quoted || !quotes_in_text())
+        if answered.is_some_and(|doc_id| self.opens_encrypted(doc_id).unwrap_or(false)) {
+            return has_quoted || !quotes_in_text();
+        }
+        let is_readable_mail = || answered.is_some_and(|doc_id| matches!(self.encryption_status(doc_id), Ok(None)));
+        encrypt && has_quoted && !is_readable_mail()
     }
 
     /// What was left out of a reply to or a forward of an encrypted message.
@@ -92,21 +106,42 @@ impl Core {
         }))
     }
 
-    /// A draft that answers a message, without anything that was inside its
-    /// encryption.
+    /// A draft that answers a message, giving away nothing that was inside
+    /// its encryption.
     ///
     /// Inputs: the message, how it is answered and the draft with the whole
     /// original. Returns the draft unchanged for a message that is not
-    /// encrypted; else without the original and its files, and with a
-    /// subject everyone could read already. Mail that does not open is
-    /// treated the same: there is nothing of it to carry, and a key that
-    /// goes away while the draft is made gives nothing away.
+    /// encrypted. A reply to one that is, is to be encrypted when everyone
+    /// it goes to has a key, and then has the whole original. Every other
+    /// answer is without the original and its files, and with a subject
+    /// everyone could read already. Mail that does not open has nothing to
+    /// carry: its original stays out of an encrypted reply too.
     pub(crate) fn withholding(&self, doc_id: DocId, kind: AnswerKind, whole: Draft) -> Result<Draft> {
         if !is_encrypted(&self.raw_message(doc_id)?) {
             return Ok(whole);
         }
+        let encrypt = match kind {
+            AnswerKind::Reply => self.can_encrypt(&whole)?,
+            AnswerKind::Forward => false,
+        };
+        if encrypt && self.opens_encrypted(doc_id)? {
+            return Ok(Draft { encrypt, ..whole });
+        }
         let subject = self.withheld_subject(doc_id, kind)?;
-        Ok(Draft { subject, quoted: None, attachments: Vec::new(), ..whole })
+        Ok(Draft { subject, quoted: None, attachments: Vec::new(), encrypt, ..whole })
+    }
+
+    /// Whether a draft could go encrypted as it is now.
+    ///
+    /// Input: the draft. Returns true when the sending address and everyone
+    /// in To and Cc have a key that can be used, and nobody is in Bcc.
+    fn can_encrypt(&self, draft: &Draft) -> Result<bool> {
+        let people: Vec<String> = draft.to.iter().chain(&draft.cc).filter_map(|person| person.email.clone()).collect();
+        if people.is_empty() || !draft.bcc.is_empty() {
+            return Ok(false);
+        }
+        let check = self.check_encryption(draft.account, draft.from.as_deref(), &people)?;
+        Ok(check.is_some_and(|check| check.covers_everyone()))
     }
 
     /// The subject of an answer that gives nothing away.

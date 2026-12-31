@@ -12,6 +12,7 @@ use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::drafts::{delete_draft_rows, set_forward_target, set_reply_target, write_draft, DraftContent, DraftId};
 use crate::error::{Result, StoreError};
+use crate::outgoing_encryption::OutgoingEncryption;
 use crate::outgoing_signing::OutgoingSigning;
 use crate::sent_marks::{OriginalMark, SentMark};
 use crate::types::AccountId;
@@ -141,6 +142,9 @@ pub struct OutboxItem {
     /// is under way ([`Store::note_handed_over`]). Before that the server
     /// cannot have the message from this attempt.
     pub handed_over: bool,
+    /// How it is encrypted when it is handed to the server; `None` for a
+    /// message that goes readable.
+    pub encrypt: Option<OutgoingEncryption>,
 }
 
 impl OutboxItem {
@@ -217,6 +221,10 @@ pub struct NewOutgoing<'a> {
     /// How it is to be signed before it is handed to the server; `None`
     /// for a message that goes as it is.
     pub sign: Option<OutgoingSigning>,
+    /// How it is to be encrypted before it is handed to the server; `None`
+    /// for a message that goes readable. An encrypted message is signed
+    /// with it, so its `sign` is `None`.
+    pub encrypt: Option<OutgoingEncryption>,
     /// The signature the builder put after the message's quoted original:
     /// the block as written (`-- ` line first), an empty text for none.
     /// `None` when that is not known (a message built by an earlier
@@ -233,7 +241,7 @@ pub struct NewOutgoing<'a> {
 /// Columns selected for an [`OutboxItem`], in the order [`item_from_row`] reads them.
 const ITEM_COLUMNS: &str = "id, account_id, mail_from, rcpt_to, subject, state, attempts, last_error, queued_at, \
      not_before, last_attempt, preview, scheduled, thread_anchor, original_id, original_mark, delivery_doubt, \
-     handed_over";
+     handed_over, encrypt";
 
 impl Store {
     /// Queue a message for sending.
@@ -355,6 +363,7 @@ impl Store {
             thread_anchor,
             preview,
             sign,
+            encrypt,
             footer,
             marks,
             files,
@@ -388,10 +397,10 @@ impl Store {
             tx.execute(
                 "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at,
                                      thread_anchor, preview, scheduled, date_on_send, sign, footer,
-                                     original_id, original_mark)
+                                     original_id, original_mark, encrypt)
                  -- An original that is not stored (a message file opened from disk) has no row to name.
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12,
-                         (SELECT id FROM message WHERE id = ?13), ?14)",
+                         (SELECT id FROM message WHERE id = ?13), ?14, ?15)",
                 params![
                     account.0,
                     &hash.0[..],
@@ -406,7 +415,8 @@ impl Store {
                     sign.map(OutgoingSigning::as_str),
                     footer,
                     marks.and_then(|marks| marks.original).map(|id| id as i64),
-                    marks.map(|marks| marks.mark.as_str())
+                    marks.map(|marks| marks.mark.as_str()),
+                    encrypt.map(OutgoingEncryption::as_str)
                 ],
             )?;
             let id = OutboxId(tx.last_insert_rowid());
@@ -1002,6 +1012,10 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
         Ok(Some(mark)) => Some(OriginalMark { original: row.get::<_, Option<i64>>(14)?.map(|id| id as DocId), mark }),
         Err(e) => return Ok(Err(e)),
     };
+    let encrypt = match row.get::<_, Option<String>>(18)?.map(|name| OutgoingEncryption::parse(&name)).transpose() {
+        Ok(encrypt) => encrypt,
+        Err(e) => return Ok(Err(e)),
+    };
     Ok(Ok(OutboxItem {
         id: OutboxId(row.get(0)?),
         account: AccountId(row.get(1)?),
@@ -1020,6 +1034,7 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
         marks,
         in_doubt: row.get(16)?,
         handed_over: row.get(17)?,
+        encrypt,
     }))
 }
 
@@ -1045,6 +1060,7 @@ mod tests {
             in_reply_to: None,
             quoted: None,
             attachments: Vec::new(),
+            encrypt: false,
             adds_signature: None,
         };
         let draft = store.save_draft(None, &content, 1).unwrap();
@@ -1066,6 +1082,7 @@ mod tests {
             subject: "Hi",
             thread_anchor: None,
             preview: "",
+            encrypt: None,
             sign: None,
             footer: None,
             marks: None,

@@ -741,6 +741,7 @@ mod tests {
             subject: "Out",
             thread_anchor: None,
             preview: "Text",
+            encrypt: None,
             sign: None::<OutgoingSigning>,
             footer: None,
             marks: None,

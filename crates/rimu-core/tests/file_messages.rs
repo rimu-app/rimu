@@ -71,6 +71,7 @@ fn content_of(draft: &Draft) -> DraftContent {
                 data: file.data.clone(),
             })
             .collect(),
+        encrypt: false,
         adds_signature: None,
     }
 }
@@ -91,6 +92,7 @@ fn draft_of(content: DraftContent) -> Draft {
         forward_of: None,
         quoted: content.quoted,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     }
 }

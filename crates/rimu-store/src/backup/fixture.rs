@@ -88,6 +88,7 @@ pub(super) fn full_store(dir: &Path) -> Store {
             ..DraftAttachment::default()
         }],
         adds_signature: Some(false),
+        encrypt: true,
     };
     store.save_draft(None, &draft, NOW - 50).unwrap();
     let left = DraftContent {
@@ -112,6 +113,7 @@ pub(super) fn full_store(dir: &Path) -> Store {
         subject: "On its way",
         thread_anchor: Some("two@x.example"),
         preview: "Text",
+        encrypt: Some(crate::OutgoingEncryption::Pgp),
         sign: None,
         footer: None,
         marks: None,
@@ -140,6 +142,7 @@ pub(super) fn full_store(dir: &Path) -> Store {
         key_ids: &["ABCDEF0123456789".to_string()],
         email: "friend@example.org",
         key: b"made-up key",
+        announced_at: 5,
         source: PgpKeySource::File,
     };
     store.save_pgp_key(&pgp, NOW - 4, &|_| None).unwrap();

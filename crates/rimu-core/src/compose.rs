@@ -10,7 +10,7 @@ use rimu_model::{Address, DocId, QuotedOriginal};
 use rimu_render::markdown_to_email;
 use rimu_store::{
     AccountId, AttachedFile, DraftAttachment, DraftId, InviteKey, MailKind, NewOutgoing, OriginalMark, OutboxId,
-    SentCopy, SentMark, SignaturePlacement, StoredInviteAnswer,
+    OutgoingEncryption, SentCopy, SentMark, SignaturePlacement, StoredInviteAnswer,
 };
 
 use crate::actions::unix_now;
@@ -55,6 +55,8 @@ pub struct Draft {
     /// the one to add it, i.e. after a forward's quoted original. `None`
     /// leaves it to the account's choice for forwards.
     pub adds_signature: Option<bool>,
+    /// Whether the message goes encrypted (and signed) or not at all.
+    pub encrypt: bool,
 }
 
 /// The sender the user saw when Send was pressed. The account's default
@@ -114,6 +116,8 @@ struct BuiltOutgoing {
     preview: String,
     /// How it is to be signed, if it is.
     sign: Option<rimu_store::OutgoingSigning>,
+    /// How it is to be encrypted, if it is; it is signed with that then.
+    encrypt: Option<OutgoingEncryption>,
     /// The signature put after its quoted original, empty for none.
     footer: String,
     /// The message to mark once this one was sent, if any.
@@ -134,6 +138,7 @@ impl BuiltOutgoing {
             subject: &draft.subject,
             thread_anchor: self.anchor.as_deref(),
             preview: &self.preview,
+            encrypt: self.encrypt,
             sign: self.sign,
             footer: Some(&self.footer),
             marks: self.marks,
@@ -471,6 +476,7 @@ impl Core {
                 })
                 .collect(),
             adds_signature: content.adds_signature,
+            encrypt: content.encrypt,
         }
     }
 
@@ -553,9 +559,11 @@ impl Core {
     /// Inputs: the draft, where the message comes from, its date, Unix
     /// seconds, an iCalendar object for the body, if any, how it is decided
     /// whether it is to be signed and which signature follows the quoted
-    /// original. Nothing is queued. Returns the message, or
-    /// [`CoreError::NoRecipients`], [`CoreError::SenderChanged`] or
-    /// [`CoreError::SigningUnavailable`] (see [`Core::signs_from`]).
+    /// original. The user's public OpenPGP key goes with every message, in
+    /// its `Autocrypt` field. Nothing is queued. Returns the message, or
+    /// [`CoreError::NoRecipients`], [`CoreError::SenderChanged`],
+    /// [`CoreError::SigningUnavailable`] (see [`Core::signs_from`]) or
+    /// [`CoreError::CannotEncrypt`].
     fn build_to_queue(
         &self,
         draft: &Draft,
@@ -574,11 +582,26 @@ impl Core {
         if expected.is_some_and(|shown| shown.email != sender.email) {
             return Err(CoreError::SenderChanged);
         }
+        // Encrypted mail is signed inside the encryption with the same kind,
+        // whatever the account does with other mail.
+        let encrypt = if draft.encrypt {
+            let people: Vec<Address> = draft.to.iter().chain(&draft.cc).cloned().collect();
+            let queued_before = match signing {
+                Signing::AsTheAccountSays => false,
+                Signing::AsBefore(_) => true,
+            };
+            let has_bcc = !draft.bcc.is_empty();
+            let now = unix_now();
+            Some(self.encryption_to_queue(draft.account, &sender.email, &people, has_bcc, queued_before, now)?)
+        } else {
+            None
+        };
         let sign = match signing {
+            _ if encrypt.is_some() => None,
             Signing::AsTheAccountSays => self.signs_address(draft.account, &sender.email)?,
             Signing::AsBefore(requirement) => requirement,
         };
-        if expected.is_some_and(|shown| shown.signing.is_some() && shown.signing != sign) {
+        if encrypt.is_none() && expected.is_some_and(|shown| shown.signing.is_some() && shown.signing != sign) {
             return Err(CoreError::SenderChanged);
         }
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -592,7 +615,7 @@ impl Core {
         if recipients.is_empty() {
             return Err(CoreError::NoRecipients);
         }
-        let raw = build_message(&message);
+        let raw = self.with_own_key(draft.account, &sender.email, build_message(&message), unix_now())?;
         let anchor = match (&message.in_reply_to, draft.forward_of) {
             (Some(original), _) => Some(original.clone()),
             (None, Some(source)) => self.store().message_header_id(source)?,
@@ -607,7 +630,17 @@ impl Core {
             (None, Some(original)) => Some(OriginalMark { original: Some(original), mark: SentMark::Forwarded }),
             (None, None) => None,
         };
-        Ok(BuiltOutgoing { raw, mail_from: sender.email, rcpt_to: recipients, anchor, preview, sign, footer, marks })
+        Ok(BuiltOutgoing {
+            raw,
+            mail_from: sender.email,
+            rcpt_to: recipients,
+            anchor,
+            preview,
+            sign,
+            encrypt,
+            footer,
+            marks,
+        })
     }
 
     /// Build the message for a draft.
@@ -738,9 +771,10 @@ impl Core {
     /// stable Message-ID its versions share. Returns the raw message, with
     /// its `Bcc` header so the recipients survive on the server (it is never
     /// what gets sent), and the draft's revision it was made from, to pass to
-    /// [`rimu_store::Store::mark_draft_uploaded`]. Returns `None` when the
-    /// draft is gone or now belongs to another account, so nothing is
-    /// uploaded there. If the message it replied to is gone, the draft is
+    /// [`rimu_store::Store::mark_draft_uploaded`]. A draft that is to be sent encrypted is
+    /// encrypted to the user's own key. Returns `None` when nothing may be
+    /// uploaded there: the draft is gone, it now belongs to another account,
+    /// or it is to be encrypted and none of the user's keys can be used now. If the message it replied to is gone, the draft is
     /// rendered without threading headers; a draft answering a file
     /// message gets them while that file is open.
     pub fn saved_draft_message(
@@ -749,6 +783,41 @@ impl Core {
         account: AccountId,
         message_id: &str,
     ) -> Result<Option<(Vec<u8>, i64)>> {
+        let Some((raw, revision, encrypt)) = self.build_saved_draft(id, account, message_id)? else { return Ok(None) };
+        if !encrypt {
+            return Ok(Some((raw, revision)));
+        }
+        let from = parse_message(&raw, &no_extract)
+            .and_then(|parsed| parsed.from.into_iter().find_map(|address| address.email))
+            .unwrap_or_default();
+        Ok(self.encrypted_draft(account, &from, &raw)?.map(|raw| (raw, revision)))
+    }
+
+    /// A saved draft as [`Core::saved_draft_message`] renders it, never
+    /// encrypted: to compare with, not to upload.
+    ///
+    /// Inputs and result: as [`Core::saved_draft_message`], whatever keys the
+    /// user has.
+    pub(crate) fn saved_draft_readable(
+        &self,
+        id: DraftId,
+        account: AccountId,
+        message_id: &str,
+    ) -> Result<Option<(Vec<u8>, i64)>> {
+        Ok(self.build_saved_draft(id, account, message_id)?.map(|(raw, revision, _)| (raw, revision)))
+    }
+
+    /// The message of a saved draft, not encrypted.
+    ///
+    /// Inputs: as [`Core::saved_draft_message`]. Returns the raw message, the
+    /// draft's revision and whether it is to be encrypted, or `None` when the
+    /// draft is gone or belongs to another account.
+    fn build_saved_draft(
+        &self,
+        id: DraftId,
+        account: AccountId,
+        message_id: &str,
+    ) -> Result<Option<(Vec<u8>, i64, bool)>> {
         let Some((mut content, revision)) = self.store().draft_to_upload(id, account)? else {
             return Ok(None);
         };
@@ -784,10 +853,11 @@ impl Core {
                 })
                 .collect(),
             adds_signature: content.adds_signature,
+            encrypt: content.encrypt,
         };
         let mut message = self.outgoing_message(&draft, message_id.to_string(), unix_now())?;
         self.thread_restored_reply(&mut message, id)?;
-        Ok(Some((build_draft_message(&message), revision)))
+        Ok(Some((build_draft_message(&message), revision, draft.encrypt)))
     }
 
     /// Let a reply restored from a backup name the message it answers while
@@ -817,15 +887,18 @@ impl Core {
 
     /// File a message the SMTP server has just accepted in its account's
     /// Sent mailbox locally, so its conversation shows it as delivered at
-    /// once; the server's copy takes its place when it is downloaded.
+    /// once; the server's copy takes its place when it is downloaded. Of an
+    /// encrypted one the row says what the search choice lets it.
     ///
     /// Inputs: the account, the outbox id and the raw bytes that were sent.
     /// Returns true when it was filed, false when the account has no Sent
     /// mailbox yet; [`CoreError::NotAMessage`] for unparseable bytes.
     pub fn file_sent_locally(&self, account: AccountId, id: OutboxId, raw: &[u8]) -> Result<bool> {
-        let parsed = parse_message(raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        let parsed = self.listed(raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let Some(filed) = self.store().file_sent_locally(account, id, raw, &parsed)? else { return Ok(false) };
-        if !is_encrypted(raw) {
+        if is_encrypted(raw) {
+            self.mark_found(filed.doc_id, raw)?;
+        } else {
             self.store().found_not_encrypted(&[filed.doc_id])?;
         }
         Ok(true)

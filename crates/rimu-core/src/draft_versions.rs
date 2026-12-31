@@ -8,6 +8,7 @@ use rimu_model::{same_mailbox, Address};
 use rimu_render::{html_to_markdown, markdown_to_email};
 use rimu_store::{AccountId, DraftAttachment, DraftContent, MailboxId, UnchangedDraft};
 
+use crate::encrypted_mail::{is_encrypted, EncryptionStatus};
 use crate::error::{CoreError, Result};
 use crate::reply::addressed_to;
 use crate::Core;
@@ -24,6 +25,26 @@ pub(crate) struct MessageAsDraft {
 }
 
 impl Core {
+    /// An encrypted message decrypted, to go on writing it.
+    ///
+    /// Input: the raw message, encrypted. Returns the readable message, or
+    /// `None` when it does not open with the user's keys.
+    fn opened_draft(&self, raw: &[u8]) -> Option<Vec<u8>> {
+        let opening = self.open_raw(raw)?;
+        match opening.status {
+            EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. } => Some(opening.message),
+            EncryptionStatus::NoKey { .. } | EncryptionStatus::Damaged => None,
+        }
+    }
+
+    /// Whether a message can be read as a draft: it is not encrypted, or it
+    /// opens with the user's keys.
+    ///
+    /// Input: the raw message.
+    pub(crate) fn opens_as_draft(&self, raw: &[u8]) -> bool {
+        !is_encrypted(raw) || self.opened_draft(raw).is_some()
+    }
+
     /// Read a message as a draft that can be edited here.
     ///
     /// Inputs: the account and the raw message. Returns its recipients,
@@ -31,8 +52,13 @@ impl Core {
     /// inside the text, or [`CoreError::NotAMessage`]. The Markdown is made
     /// from the HTML part ([`html_to_markdown`]), so formatting, links and
     /// pictures stay; the plain-text part is taken when there is no HTML, or
-    /// when the HTML was made from that text as Markdown, by Rimu itself.
+    /// when the HTML was made from that text as Markdown, by Rimu itself. An
+    /// encrypted message is decrypted first, and the draft is one to encrypt;
+    /// one that does not open is [`CoreError::NotAMessage`] too.
     pub(crate) fn message_as_draft(&self, account: AccountId, raw: &[u8]) -> Result<MessageAsDraft> {
+        let encrypt = is_encrypted(raw);
+        let opened = if encrypt { Some(self.opened_draft(raw).ok_or(CoreError::NotAMessage)?) } else { None };
+        let raw = opened.as_deref().unwrap_or(raw);
         let parsed = parse_message_uncapped(raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let emails = |list: &[Address]| list.iter().filter_map(|address| address.email.clone()).collect::<Vec<_>>();
         let regular = parsed.attachments.iter().filter(|attachment| !attachment.inline).count();
@@ -83,6 +109,7 @@ impl Core {
             in_reply_to: None,
             quoted: None,
             attachments,
+            encrypt,
             adds_signature: None,
         };
         let answers = parsed.in_reply_to.first().or(parsed.references.last()).cloned();
@@ -146,7 +173,7 @@ impl Core {
         let Ok(version) = self.message_as_draft(account, raw) else {
             return Ok(Likeness::Different);
         };
-        let Some((uploaded, _)) = self.saved_draft_message(draft.id, account, &draft.message_id)? else {
+        let Some((uploaded, _)) = self.saved_draft_readable(draft.id, account, &draft.message_id)? else {
             return Ok(Likeness::Different);
         };
         let local = self.store().draft(draft.id)?;

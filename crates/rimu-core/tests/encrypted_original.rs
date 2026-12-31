@@ -128,10 +128,31 @@ fn a_saved_draft_is_known_to_answer_encrypted_mail() {
     let mut f = Fixture::new();
     let doc = f.store(PGP_ENCRYPTED);
     let plain = f.store(PLAIN);
-    assert!(f.core.draft_answers_encrypted(Some(doc), false, "Thanks\n"));
-    assert!(f.core.draft_answers_encrypted(Some(doc), true, "Thanks\n\n> a line"));
-    assert!(!f.core.draft_answers_encrypted(Some(doc), false, "Thanks\n\n> The offer"), "it quotes in its text");
-    assert!(!f.core.draft_answers_encrypted(Some(plain), true, ""));
-    assert!(!f.core.draft_answers_encrypted(Some(987_654), false, ""), "the message is gone");
-    assert!(!f.core.draft_answers_encrypted(None, false, ""));
+    let answers =
+        |answered, has_quoted, markdown| f.core.draft_answers_encrypted(answered, has_quoted, markdown, false);
+    assert!(answers(Some(doc), false, "Thanks\n"));
+    assert!(answers(Some(doc), true, "Thanks\n\n> a line"));
+    assert!(!answers(Some(doc), false, "Thanks\n\n> The offer"), "it quotes in its text");
+    assert!(!answers(Some(plain), true, ""));
+    assert!(!answers(Some(987_654), false, ""), "the message is gone");
+    assert!(!answers(None, false, ""));
+}
+
+/// The original in a draft that is to be encrypted counts as decrypted text
+/// as long as the message it came from is not known to be readable mail.
+#[test]
+fn an_original_of_unknown_origin_in_an_encrypted_draft_is_protected() {
+    let mut f = Fixture::new();
+    let doc = f.store(PGP_ENCRYPTED);
+    let plain = f.store(PLAIN);
+    let answers = |f: &Fixture, answered, has_quoted| f.core.draft_answers_encrypted(answered, has_quoted, "", true);
+    for answered in [None, Some(987_654), Some(doc)] {
+        assert!(answers(&f, answered, true), "{answered:?}");
+    }
+    assert!(!answers(&f, Some(plain), true));
+    assert!(!answers(&f, None, false), "it carries no original");
+    let account = f.core.store().accounts().unwrap()[0].id;
+    f.core.set_pgp_secret_key(account, None);
+    assert!(!f.core.opens_encrypted(doc).unwrap());
+    assert!(answers(&f, Some(doc), true), "the key is gone, the original is not");
 }

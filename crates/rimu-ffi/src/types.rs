@@ -813,9 +813,13 @@ pub struct DraftInfo {
     /// For the editor only: whether the message answered or forwarded is
     /// encrypted mail that opens. Without [`DraftInfo::quoted`] its
     /// original was left out ([`crate::Rimu::encrypted_original`] gives
-    /// it); with it, it goes out unencrypted.
+    /// it); with it, it goes out too, unencrypted unless
+    /// [`DraftInfo::encrypt`] is on.
     #[uniffi(default = false)]
     pub answers_encrypted: bool,
+    /// Whether the message goes encrypted, and signed, or not at all.
+    #[uniffi(default = false)]
+    pub encrypt: bool,
 }
 
 /// The sender an editor shows: the address after "From" and the signed mark.

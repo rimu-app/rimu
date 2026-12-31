@@ -28,6 +28,7 @@ use rimu_crypto::{
 use rimu_mime::{encrypted_message, parse_message, with_body_entity, with_decrypted_entity, EncryptedMessage};
 use rimu_model::{DocId, ParsedMessage};
 use rimu_store::{AccountId, MessageFile, TextSource, ENCRYPTED_PREVIEW};
+use zeroize::Zeroizing;
 
 use crate::actions::unix_now;
 use crate::error::Result;
@@ -307,6 +308,9 @@ pub(crate) struct EncryptionState {
     pgp_keys: Mutex<Held<(AccountId, PgpSecretKey)>>,
     /// The user's S/MIME identities.
     smime: Mutex<Held<SharedSmimeIdentity>>,
+    /// Roots trusted for the certificates of people mail is encrypted to,
+    /// besides the ones this Mac trusts (tests only).
+    extra_roots: Mutex<Vec<Vec<u8>>>,
     /// Whether "Search encrypted mail" is on.
     search: AtomicBool,
     /// The messages opened last, newest at the back.
@@ -345,6 +349,11 @@ impl EncryptionState {
     /// Lock the S/MIME identities with the state of their lookup.
     fn smime(&self) -> std::sync::MutexGuard<'_, Held<SharedSmimeIdentity>> {
         self.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The roots trusted besides the ones this Mac trusts, DER.
+    pub(crate) fn extra_roots(&self) -> Vec<Vec<u8>> {
+        self.extra_roots.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
     /// Note that encrypted mail may be listed differently from now on.
@@ -523,6 +532,17 @@ impl Core {
         held.items.iter().find(|(owner, _)| *owner == account).map(|(_, key)| OwnPgpKey::of(key))
     }
 
+    /// An account's OpenPGP key with its secret half, locked with a
+    /// passphrase, for the user to keep or to take to another program.
+    ///
+    /// Inputs: the account and the passphrase, used exactly as given.
+    /// Returns the armored text, or `None` when the account has no key, the
+    /// passphrase is empty or the key cannot be locked.
+    pub fn export_pgp_secret_key(&self, account: AccountId, passphrase: &str) -> Option<Zeroizing<String>> {
+        let held = self.encryption.pgp();
+        held.items.iter().find(|(owner, _)| *owner == account).and_then(|(_, key)| key.export_armored(passphrase))
+    }
+
     /// The user's OpenPGP keys with the account each belongs to, and
     /// whether they are all there is, read together.
     ///
@@ -621,6 +641,16 @@ impl Core {
         let lookup = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
         *self.encryption.smime() = Held { items: identities, lookup, accounts: None, rejected: Vec::new() };
         self.encryption.own_keys_changed();
+    }
+
+    /// Trust some roots for the certificates of people mail is encrypted to,
+    /// besides the ones this Mac trusts. For tests, whose certificates no
+    /// Mac trusts.
+    ///
+    /// Input: the roots, DER, which replace the ones set before.
+    #[doc(hidden)]
+    pub fn trust_recipient_roots(&self, roots: Vec<Vec<u8>>) {
+        *self.encryption.extra_roots.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = roots;
     }
 
     /// Read the user's S/MIME identities from the Keychain: the
@@ -864,7 +894,7 @@ impl Core {
     /// Input: the raw message. Returns `None` for a message that is not
     /// encrypted, otherwise what came of it; a missing key is reported
     /// without the account's address, which the caller knows.
-    fn open_raw(&self, raw: &[u8]) -> Option<Opening> {
+    pub(crate) fn open_raw(&self, raw: &[u8]) -> Option<Opening> {
         let closed = |status: EncryptionStatus| Opening {
             status,
             message: with_body_entity(raw, EMPTY_ENTITY),

@@ -774,6 +774,7 @@ fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Resu
         forward_of: None,
         quoted: None,
         attachments: mail.attachments,
+        encrypt: false,
         adds_signature: None,
     };
     // This tool reads none of the user's certificates or keys, so it
@@ -813,6 +814,7 @@ fn draft(core: &Core, to: Vec<String>, subject: String, body: String, discard: O
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;

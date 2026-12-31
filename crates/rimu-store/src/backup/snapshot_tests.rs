@@ -69,7 +69,8 @@ const LEFT_OUT_COLUMNS: [(&str, &[&str]); 8] = [
     ("template_file", &["size"]),
     // The first of `pgp_key_address`.
     ("pgp_key", &["email", "source"]),
-    ("pgp_key_address", &["first_seen"]),
+    // Only keys from files are backed up, and such a key wins over the others.
+    ("pgp_key_address", &["first_seen", "announced_at", "encrypted_at"]),
 ];
 
 /// Every table and column is either read or left out on purpose. Whoever
@@ -150,8 +151,14 @@ fn keys_learned_from_mail_are_left_out() {
     let store = Store::open(dir.path()).unwrap();
     for (number, source) in [crate::PgpKeySource::Autocrypt, crate::PgpKeySource::File].into_iter().enumerate() {
         let fingerprint = format!("{number:040}");
-        let key =
-            crate::NewPgpKey { fingerprint: &fingerprint, key_ids: &[], email: "a@example.com", key: b"k", source };
+        let key = crate::NewPgpKey {
+            fingerprint: &fingerprint,
+            key_ids: &[],
+            email: "a@example.com",
+            key: b"k",
+            source,
+            announced_at: 5,
+        };
         store.save_pgp_key(&key, NOW, &|_| None).unwrap();
     }
     let snapshot = store.read(|conn| Ok(Snapshot::read(conn, &store.template_files))).unwrap();

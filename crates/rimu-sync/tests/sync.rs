@@ -762,6 +762,7 @@ async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message()
         subject: "Quarterly numbers",
         thread_anchor: None,
         preview: "",
+        encrypt: None,
         sign: None,
         footer: None,
         marks: None,
@@ -796,6 +797,7 @@ fn sent_and_waiting_for_its_copy(core: &Core, account: AccountId, raw: &[u8]) ->
         subject: "Quarterly numbers",
         thread_anchor: None,
         preview: "",
+        encrypt: None,
         sign: None,
         footer: None,
         marks: None,
@@ -1241,6 +1243,7 @@ async fn drafts_are_mirrored_to_the_server_as_one_current_copy() {
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     };
     let id = core.store().save_draft(None, &draft("Plan", "first version"), 100).unwrap();
@@ -1303,6 +1306,7 @@ fn plain_draft(account: AccountId, body: &str) -> rimu_store::DraftContent {
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     }
 }

@@ -88,6 +88,7 @@ fn write(
             })
             .collect(),
         adds_signature: None,
+        encrypt: true,
     };
     match kind {
         Kind::Saved => Entry::Draft(store.save_draft(old, &content, now).unwrap()),
@@ -113,6 +114,7 @@ fn write(
                 subject: "Plans",
                 thread_anchor: None,
                 preview: "",
+                encrypt: None,
                 sign: None,
                 footer: None,
                 marks: None,

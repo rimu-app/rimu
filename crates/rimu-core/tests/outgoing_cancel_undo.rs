@@ -190,6 +190,7 @@ fn as_an_earlier_version_queued_it(
         subject: &parsed.subject,
         thread_anchor: None,
         preview: "",
+        encrypt: None,
         sign: Some(OutgoingSigning::Pgp),
         footer: None,
         marks: None,

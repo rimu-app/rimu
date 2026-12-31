@@ -165,7 +165,8 @@ impl From<CoreError> for RimuError {
             | CoreError::NoUnsubscribe
             | CoreError::NotInInbox
             | CoreError::InviteNotAnswerable
-            | CoreError::SigningUnavailable(_) => RimuError::Invalid { message },
+            | CoreError::SigningUnavailable(_)
+            | CoreError::CannotEncrypt(_) => RimuError::Invalid { message },
             CoreError::SenderChanged => RimuError::SenderChanged { message },
             CoreError::Folder(refusal) => refusal.into(),
             // A refused link will be refused again; a failed request or a

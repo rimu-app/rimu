@@ -35,6 +35,7 @@ fn queue(core: &Core, account: AccountId, subject: &str) -> OutboxId {
             data: b"notes".to_vec(),
             inline_cid: None,
         }],
+        encrypt: false,
         adds_signature: None,
     };
     core.send(&draft, Duration::from_secs(60)).unwrap()
@@ -129,6 +130,7 @@ fn what_was_kept_is_there_after_a_restart() {
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     };
     let open = core.save_draft(None, &content(account, "Open"), 1).unwrap();

@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 use rimu_store::DraftId;
 
 use crate::types::{DraftInfo, LeftDraft};
-use crate::{draft_content, stored_draft_info, unix_now, Result, Rimu};
+use crate::{draft_content, unix_now, Result, Rimu};
 
 /// The saved drafts that are opened while accounts are being removed. The
 /// user has them in an editor then, and no list made before names them.
@@ -84,7 +84,7 @@ impl Rimu {
     pub fn left_drafts(&self) -> Result<Vec<LeftDraft>> {
         let drafts = self.core.store().left_drafts()?.into_iter().map(|draft| LeftDraft {
             draft_id: draft.id.0,
-            draft: DraftInfo { forward_of: draft.forward_of, ..stored_draft_info(draft.content) },
+            draft: self.stored_answering_info(draft.content, draft.forward_of),
         });
         Ok(drafts.collect())
     }
@@ -130,6 +130,7 @@ mod tests {
             adds_signature: None,
             expected_sender: None,
             answers_encrypted: false,
+            encrypt: false,
         }
     }
 

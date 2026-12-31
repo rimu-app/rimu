@@ -371,6 +371,7 @@ fn store_error(e: crate::CoreError) -> RuleError {
         | crate::CoreError::InviteNotAnswerable
         | crate::CoreError::SigningUnavailable(_)
         | crate::CoreError::SenderChanged
+        | crate::CoreError::CannotEncrypt(_)
         | crate::CoreError::Folder(_)
         | crate::CoreError::Unsubscribe(_)) => RuleError::Store(rimu_store::StoreError::Corrupt(other.to_string())),
     }

@@ -402,6 +402,7 @@ mod tests {
             forward_of: None,
             quoted: None,
             attachments: Vec::new(),
+            encrypt: false,
             adds_signature: None,
         };
         core.send(&draft, Duration::ZERO).unwrap();
@@ -491,6 +492,7 @@ mod tests {
             in_reply_to: None,
             quoted: None,
             attachments: Vec::new(),
+            encrypt: false,
             adds_signature: None,
         };
         let draft = core.store().save_draft(None, &content, 100).unwrap();

@@ -68,6 +68,7 @@ impl Fixture {
             subject: "Re: Plans",
             thread_anchor: anchor,
             preview: "",
+            encrypt: None,
             sign: None,
             footer: None,
             marks,

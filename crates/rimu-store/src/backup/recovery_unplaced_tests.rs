@@ -108,6 +108,7 @@ fn queue(store: &Store, account: AccountId, to: &str) -> OutboxId {
         subject: to,
         thread_anchor: None,
         preview: "",
+        encrypt: None,
         sign: None,
         footer: None,
         marks: None,
@@ -129,6 +130,7 @@ pub(super) fn unsent(message: &RemovedOutgoing) -> DraftContent {
         in_reply_to: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     }
 }

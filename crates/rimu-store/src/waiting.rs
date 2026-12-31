@@ -279,6 +279,7 @@ mod tests {
             in_reply_to: None,
             quoted: None,
             attachments: Vec::new(),
+            encrypt: false,
             adds_signature: None,
         }
     }

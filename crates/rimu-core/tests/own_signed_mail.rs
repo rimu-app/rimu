@@ -68,6 +68,7 @@ impl Fixture {
             forward_of: None,
             quoted: None,
             attachments: Vec::new(),
+            encrypt: false,
             adds_signature: None,
         };
         let id = self.core.send(&draft, Duration::ZERO).unwrap();

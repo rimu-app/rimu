@@ -1062,6 +1062,7 @@ fn the_original_of_a_picture_is_recovered_with_its_message() {
             subject: "Discarded",
             thread_anchor: None,
             preview: "",
+            encrypt: None,
             sign: None,
             footer: None,
             marks: None,

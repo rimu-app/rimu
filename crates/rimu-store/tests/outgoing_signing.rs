@@ -26,6 +26,7 @@ fn mail<'a>(
         subject: "Hi",
         thread_anchor: None,
         preview: "",
+        encrypt: None,
         sign,
         footer: None,
         marks: None,

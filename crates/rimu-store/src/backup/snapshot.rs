@@ -109,6 +109,7 @@ pub(super) mod tables {
             "quoted_html",
             "quoted_text",
             "adds_signature",
+            "encrypts",
             "key",
             "files",
         ],
@@ -131,6 +132,7 @@ pub(super) mod tables {
             "quoted_html",
             "quoted_text",
             "adds_signature",
+            "encrypts",
             "in_reply_to",
             "forward_of",
             "updated_at",
@@ -169,6 +171,7 @@ pub(super) mod tables {
             "date_on_send",
             "sign",
             "signed_as",
+            "encrypt",
             "footer",
             "delivery_doubt",
             "handed_over",
@@ -927,6 +930,8 @@ fn written_draft(
         quoted_html: row.text("quoted_html"),
         quoted_text: row.text("quoted_text"),
         adds_signature: row.int("adds_signature").map(|choice| choice != 0),
+        // Damage never turns the lock off.
+        encrypts: row.int("encrypts").map_or(!row.is_null("encrypts"), |closed| closed != 0),
         attachments,
         has_file_list,
         reply_to: reader.message_id(row.int("in_reply_to")),
@@ -1006,6 +1011,8 @@ fn outbox_message(
         date_on_send: row.flag("date_on_send", false),
         sign: row.text("sign"),
         signed_as: row.text("signed_as"),
+        // Damage never makes a message go readable.
+        encrypt: row.text("encrypt").or_else(|| row.is_garbled("encrypt").then(String::new)),
         footer: row.text("footer"),
         files,
     }

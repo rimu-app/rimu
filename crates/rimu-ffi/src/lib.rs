@@ -24,6 +24,7 @@ mod lost_undos;
 mod message_source;
 mod oauth_sources;
 mod open_items;
+mod outgoing_encryption;
 mod outgoing_signing;
 mod pasted_html;
 mod recipient_name;
@@ -75,6 +76,10 @@ pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoStat
 pub use lost_undos::{LostUndoAction, LostUndoInfo};
 pub use message_source::HeaderLine;
 pub use open_items::{open_list_items, OpenListItem};
+pub use outgoing_encryption::{
+    own_key_problem_text, recipient_key_problem_text, EncryptionCheck, RecipientCheck, RecipientKeyProblem,
+    RecipientKeyState,
+};
 pub use outgoing_signing::OutgoingSigning;
 pub use recipient_name::RecipientNameInfo;
 pub use rules::{
@@ -712,7 +717,7 @@ impl Rimu {
                 .map(|message| UnsentMessage {
                     outbox_id: message.outbox.0,
                     draft_id: message.draft.0,
-                    draft: stored_draft_info(message.content),
+                    draft: self.stored_answering_info(message.content, None),
                 })
                 .collect(),
             undelivered: removed
@@ -1487,9 +1492,7 @@ impl Rimu {
         self.opened.note(DraftId(draft_id));
         let d = self.core.draft(DraftId(draft_id))?;
         let forward_of = self.saved_forward_of(draft_id)?;
-        let answers_encrypted =
-            self.core.draft_answers_encrypted(forward_of.or(d.in_reply_to), d.quoted.is_some(), &d.markdown);
-        Ok(DraftInfo { forward_of, answers_encrypted, ..stored_draft_info(d) })
+        Ok(self.stored_answering_info(d, forward_of))
     }
 
     /// Link a saved forward draft to the message it was started from, so it
@@ -1625,7 +1628,7 @@ impl Rimu {
             draft_id: id.0,
             // With the links of the saved draft, unless it is gone again
             // already: its account was removed.
-            draft: self.load_draft(id.0).unwrap_or_else(|_| stored_draft_info(content)),
+            draft: self.load_draft(id.0).unwrap_or_else(|_| self.stored_answering_info(content, None)),
         }))
     }
 
@@ -1799,8 +1802,20 @@ impl Rimu {
     /// answers encrypted mail.
     fn answering_info(&self, draft: Draft) -> DraftInfo {
         let answered = draft.forward_of.or(draft.in_reply_to);
-        let answers_encrypted = self.core.draft_answers_encrypted(answered, draft.quoted.is_some(), &draft.markdown);
+        let answers_encrypted =
+            self.core.draft_answers_encrypted(answered, draft.quoted.is_some(), &draft.markdown, draft.encrypt);
         DraftInfo { answers_encrypted, ..draft_info(draft) }
+    }
+
+    /// A stored draft, for the app.
+    ///
+    /// Inputs: the draft's content and the message it forwards, if any.
+    /// Returns its record, which says whether it answers encrypted mail.
+    fn stored_answering_info(&self, content: rimu_store::DraftContent, forward_of: Option<u64>) -> DraftInfo {
+        let answered = forward_of.or(content.in_reply_to);
+        let answers_encrypted =
+            self.core.draft_answers_encrypted(answered, content.quoted.is_some(), &content.markdown, content.encrypt);
+        DraftInfo { forward_of, answers_encrypted, ..stored_draft_info(content) }
     }
 
     /// The message a saved draft forwards, if it is a forward started from one.
@@ -1849,6 +1864,7 @@ impl Rimu {
                     inline_cid: f.inline_cid,
                 })
                 .collect(),
+            encrypt: draft.encrypt,
             adds_signature: draft.adds_signature,
         };
         Ok(draft)
@@ -2029,6 +2045,7 @@ fn draft_content(draft: DraftInfo) -> DraftContent {
                 data: f.data,
             })
             .collect(),
+        encrypt: draft.encrypt,
         adds_signature: draft.adds_signature,
     }
 }
@@ -2064,6 +2081,7 @@ fn stored_draft_info(content: rimu_store::DraftContent) -> DraftInfo {
         adds_signature: content.adds_signature,
         expected_sender: None,
         answers_encrypted: false,
+        encrypt: content.encrypt,
     }
 }
 
@@ -2087,6 +2105,7 @@ fn draft_info(draft: rimu_core::Draft) -> DraftInfo {
         adds_signature: draft.adds_signature,
         expected_sender: None,
         answers_encrypted: false,
+        encrypt: draft.encrypt,
     }
 }
 
@@ -2694,6 +2713,7 @@ mod tests {
             adds_signature: None,
             expected_sender: None,
             answers_encrypted: false,
+            encrypt: false,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         assert_eq!(rimu.save_draft(Some(saved), draft.clone()).unwrap(), saved);
@@ -2744,6 +2764,7 @@ mod tests {
             adds_signature: None,
             expected_sender: None,
             answers_encrypted: false,
+            encrypt: false,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         let flags = |draft: &DraftInfo| draft.attachments.iter().map(|f| f.reduce_file_size).collect::<Vec<_>>();

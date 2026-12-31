@@ -39,6 +39,7 @@ fn draft(account: AccountId, to: &str, subject: &str) -> Draft {
         forward_of: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     }
 }
@@ -790,6 +791,49 @@ async fn mail_to_be_signed_goes_signed_or_not_at_all() {
     assert!(delivered[0].data.contains("Subject: Signed"), "{}", delivered[0].data);
     let copy = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
     assert!(copy.contains("multipart/signed") && copy.contains("-----BEGIN PGP SIGNATURE-----"), "{copy}");
+}
+
+/// A message queued to be encrypted reaches the server encrypted, and the
+/// copy for Sent is that message. Until the server has it, the Outbox keeps
+/// the readable one; without the recipient's key nothing goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_to_be_encrypted_goes_encrypted_or_not_at_all() {
+    use rimu_core::{generate_pgp_key, COULD_NOT_ENCRYPT};
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let addr = fake_smtp::start(bag.clone()).await;
+    let (dir, core, account) = core();
+    let key = generate_pgp_key("Me", "me@example.com").unwrap();
+    assert!(core.set_pgp_secret_key(account, Some(&key.secret)));
+    core.set_pgp_keys_read(true);
+    let anna = generate_pgp_key("Anna", "anna@example.com").unwrap();
+    core.add_sender_key(anna.public_armored.as_bytes(), "anna@example.com").unwrap();
+    let secret = Draft { encrypt: true, ..draft(account, "anna@example.com", "The door code") };
+    let id = core.send(&secret, Duration::ZERO).unwrap();
+
+    // Her key is gone when the message is to go.
+    let database = rusqlite::Connection::open(dir.path().join("store").join("rimu.db")).unwrap();
+    database.execute("UPDATE pgp_key_address SET email = 'nobody@example.com'", []).unwrap();
+    let report = send(&core, account, addr, true, unix_now()).await;
+    assert_eq!(report, SendReport { failed: 1, ..Default::default() });
+    assert!(bag.lock().unwrap().is_empty(), "nothing leaves");
+    let waiting = core.store().outgoing(id).unwrap().unwrap();
+    assert_eq!(waiting.state, OutboxState::Failed);
+    assert!(waiting.last_error.unwrap().starts_with(COULD_NOT_ENCRYPT));
+
+    // It is back, and Retry sends it.
+    database.execute("UPDATE pgp_key_address SET email = 'anna@example.com'", []).unwrap();
+    assert!(core.store().retry_outgoing(id).unwrap());
+    let report = send(&core, account, addr, true, unix_now()).await;
+    assert_eq!(report, SendReport { sent: 1, ..Default::default() });
+    let delivered = bag.lock().unwrap();
+    assert_eq!(delivered.len(), 1);
+    assert!(delivered[0].data.contains("-----BEGIN PGP MESSAGE-----"), "{}", delivered[0].data);
+    assert!(delivered[0].data.contains("Subject: [...]"), "{}", delivered[0].data);
+    assert!(!delivered[0].data.contains("door code"), "{}", delivered[0].data);
+    let copy = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
+    assert!(copy.contains("-----BEGIN PGP MESSAGE-----") && !copy.contains("door code"), "{copy}");
+    let used = core.store().pgp_keys_for("anna@example.com").unwrap();
+    assert!(used[0].encrypted_at.is_some());
 }
 
 /// A run that has not read the

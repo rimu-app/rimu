@@ -673,6 +673,7 @@ fn removing_an_account_deletes_its_outgoing_and_draft_files_but_keeps_shared_one
         subject: "Hi",
         thread_anchor: None,
         preview: "",
+        encrypt: None,
         sign: None,
         footer: None,
         marks: None,
@@ -699,6 +700,7 @@ fn removing_an_account_deletes_its_outgoing_and_draft_files_but_keeps_shared_one
             reduce_file_size: false,
             data: vec![1, 2, 3],
         }],
+        encrypt: false,
         adds_signature: None,
     };
     store.save_draft(None, &draft, 100).unwrap();

@@ -105,7 +105,7 @@ impl Store {
             let draft = tx
                 .query_row(
                     "SELECT to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text, adds_signature,
-                            in_reply_to, forward_of
+                            in_reply_to, forward_of, encrypts
                      FROM left_draft WHERE id = ?1",
                     [id.0],
                     |row| {
@@ -127,6 +127,7 @@ impl Store {
                             quoted,
                             attachments: Vec::new(),
                             adds_signature: row.get(7)?,
+                            encrypt: row.get(10)?,
                         };
                         let forward_of = row.get::<_, Option<i64>>(9)?.map(|id| id as DocId);
                         Ok(LeftDraft { id, content, forward_of })
@@ -227,9 +228,9 @@ impl Store {
     ) -> Result<()> {
         tx.execute(
             "INSERT INTO left_draft (id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text,
-                                     adds_signature, in_reply_to, forward_of, updated_at)
+                                     adds_signature, in_reply_to, forward_of, updated_at, encrypts)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT id FROM message WHERE id = ?10),
-                     (SELECT id FROM message WHERE id = ?11), ?12)",
+                     (SELECT id FROM message WHERE id = ?11), ?12, ?13)",
             params![
                 id.0,
                 content.to.join("\n"),
@@ -242,7 +243,8 @@ impl Store {
                 content.adds_signature,
                 content.in_reply_to.map(|id| id as i64),
                 forward_of.map(|id| id as i64),
-                updated_at
+                updated_at,
+                content.encrypt
             ],
         )?;
         for (ord, file) in content.attachments.iter().enumerate() {
@@ -285,9 +287,9 @@ pub(crate) fn leave_drafts(tx: &Transaction<'_>, account: AccountId, going: &Goi
         }
         tx.execute(
             "INSERT INTO left_draft (id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text,
-                                     adds_signature, in_reply_to, forward_of, updated_at, key, files)
+                                     adds_signature, in_reply_to, forward_of, updated_at, key, files, encrypts)
              SELECT id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text, adds_signature,
-                    in_reply_to, forward_of, updated_at, key, files
+                    in_reply_to, forward_of, updated_at, key, files, encrypts
              FROM draft WHERE id = ?1",
             [id.0],
         )?;

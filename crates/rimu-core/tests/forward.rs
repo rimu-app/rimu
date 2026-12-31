@@ -151,6 +151,7 @@ fn a_saved_forward_draft_keeps_its_original_and_renders_as_the_same_message() {
                 data: a.data.clone(),
             })
             .collect(),
+        encrypt: false,
         adds_signature: None,
     };
     let id = core.store().save_draft(None, &content, 100).unwrap();

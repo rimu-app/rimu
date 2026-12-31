@@ -46,6 +46,7 @@ fn outgoing<'a>(account: AccountId, rcpt_to: &'a [String], files: &'a [AttachedF
         subject: "x",
         thread_anchor: None,
         preview: "x",
+        encrypt: None,
         sign: None,
         footer: None,
         marks: None,
@@ -67,6 +68,7 @@ fn content(account: AccountId) -> DraftContent {
         in_reply_to: None,
         quoted: None,
         attachments: vec![file],
+        encrypt: false,
         adds_signature: None,
     }
 }

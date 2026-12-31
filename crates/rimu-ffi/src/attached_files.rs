@@ -121,6 +121,7 @@ Subject: Plans\r\n\r\nWell?\r\n";
             adds_signature: None,
             expected_sender: None,
             answers_encrypted: false,
+            encrypt: false,
         };
         (rimu, asked, draft)
     }

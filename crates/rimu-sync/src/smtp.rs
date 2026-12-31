@@ -3,7 +3,7 @@
 use mail_send::smtp::message::Parameters;
 use mail_send::smtp::AssertReply;
 use mail_send::{Credentials, SmtpClient, SmtpClientBuilder};
-use rimu_core::{Core, SignedForSending};
+use rimu_core::{Core, EncryptedForSending, SignedForSending};
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Mutex;
@@ -347,6 +347,38 @@ where
                 continue;
             }
         }
+        // A message queued to be encrypted is encrypted now, to the keys known
+        // now, and signed inside. Unlike a signed one it is not stored so:
+        // the outbox keeps the readable message, which can become a draft
+        // again, until the server has the encrypted one. One that cannot be
+        // encrypted is not sent, and waits or fails as one that cannot be
+        // signed.
+        let mut encrypted_to: Option<Vec<(String, String)>> = None;
+        match blocking(|| core.encrypt_for_sending(item.id, &raw, &item.mail_from, now)) {
+            Ok(EncryptedForSending::AsItIs) => {}
+            Ok(EncryptedForSending::Encrypted { raw: encrypted, keys }) => {
+                raw = encrypted;
+                encrypted_to = Some(keys);
+            }
+            Ok(EncryptedForSending::Failed(failure)) => {
+                // Who has no key is not for the log.
+                tracing::warn!(outbox = item.id.0, "could not encrypt a message");
+                let stops = failure.is_final();
+                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &failure.error_text(), stops))?);
+                if stops {
+                    report.failed += 1;
+                } else {
+                    report.deferred += 1;
+                }
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(outbox = item.id.0, error = %e, "could not read the keys to encrypt a message to");
+                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &e.to_string(), false))?);
+                report.deferred += 1;
+                continue;
+            }
+        }
         let hand_over_begins = || blocking(|| core.store().note_handed_over(item.id, item.attempts));
         let (outcome, next) = attempt(client, &item, &raw, hand_over_begins).await;
         match outcome {
@@ -355,7 +387,15 @@ where
                 if let Err(e) = blocking(|| core.file_sent_locally(account, item.id, &raw)) {
                     tracing::warn!(outbox = item.id.0, error = %e, "could not file a sent message locally");
                 }
-                let recorded = blocking(|| core.store().mark_outgoing_sent(item.id, needs_copy));
+                let recorded = match &encrypted_to {
+                    None => blocking(|| core.store().mark_outgoing_sent(item.id, needs_copy)),
+                    Some(keys) => {
+                        if let Err(e) = blocking(|| core.store().note_encrypted_to(keys, now)) {
+                            tracing::warn!(outbox = item.id.0, error = %e, "could not note the keys a message went to");
+                        }
+                        blocking(|| core.store().mark_outgoing_sent_encrypted(item.id, &raw, needs_copy))
+                    }
+                };
                 // Sent it is, whatever became of the entry.
                 mark_original(core, &item, now);
                 settled(item.id, recorded?);
@@ -794,6 +834,7 @@ mod tests {
             forward_of: None,
             quoted: None,
             attachments: vec![note],
+            encrypt: false,
             adds_signature: None,
         };
         core.send(&draft, std::time::Duration::ZERO).unwrap();
@@ -824,6 +865,7 @@ mod tests {
             forward_of: None,
             quoted: None,
             attachments: Vec::new(),
+            encrypt: false,
             adds_signature: None,
         }
     }

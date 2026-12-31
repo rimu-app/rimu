@@ -40,6 +40,7 @@ mod made_copies;
 mod mailbox_admin;
 mod mailbox_name;
 mod outbox;
+mod outgoing_encryption;
 mod outgoing_signing;
 mod outgoing_threads;
 mod private_dir;
@@ -112,6 +113,7 @@ pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
 pub use outbox::{
     NewOutgoing, OutboxId, OutboxItem, OutboxState, RemovedOutgoing, TakenDraft, MAY_HAVE_BEEN_DELIVERED,
 };
+pub use outgoing_encryption::{OutgoingEncryption, RecipientPgpKey};
 pub use outgoing_signing::OutgoingSigning;
 pub use private_dir::{create_private_dir, restrict_to_owner};
 pub use reading_order::ReadingStart;
@@ -125,7 +127,7 @@ pub use scans::{QueuedScan, ScanStart, WaitingScan, MAX_ATTEMPTS};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
 pub use sent_marks::{OriginalMark, SentMark};
-pub use signing_keys::{MergedPgpKey, NewPgpKey, PgpKeyAddress, PgpKeySource, StoredPgpKey};
+pub use signing_keys::{MergedPgpKey, NewPgpKey, PgpKeyAddress, PgpKeySource, StoredCertificate, StoredPgpKey};
 pub use stale_index::{IndexKind, StaleEntry};
 pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
 pub use tracker_list::{CachedTrackerList, TrackerListCheck};

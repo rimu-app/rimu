@@ -24,9 +24,11 @@ mod invite;
 mod invite_versions;
 mod mailbox_admin;
 mod outbox;
+mod outgoing_encryption;
 mod outgoing_signing;
 mod quoted;
 mod read;
+mod recipient_keys;
 mod recipient_name;
 mod removed_account;
 mod reply;
@@ -80,9 +82,11 @@ pub use garbled_text_repair::GarbledTextStep;
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProblem, MoveParent, RenamePlan};
 pub use outbox::OutgoingView;
+pub use outgoing_encryption::{EncryptedForSending, EncryptionFailure, COULD_NOT_ENCRYPT};
 pub use outgoing_signing::{SignedForSending, SigningFailure, COULD_NOT_SIGN};
 pub use quoted::{QuotedDocument, QuotedKind};
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
+pub use recipient_keys::{EncryptionCheck, RecipientCheck, RecipientKey, RecipientKeyProblem};
 pub use recipient_name::{recipient_name, RecipientName};
 pub use removed_account::{RemovedAccount, UndeliveredMessage};
 pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};
@@ -93,7 +97,6 @@ pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
 /// How much of the sender's design a rendered message keeps.
 pub use rimu_render::{Layout, OpenQuotes};
-pub use rimu_store::OutgoingSigning;
 /// What the list says in place of the first words of an encrypted message
 /// it holds nothing of.
 pub use rimu_store::ENCRYPTED_PREVIEW;
@@ -102,6 +105,7 @@ pub use rimu_store::{
     LostFile, LostFiles, LostParts, OmissionReason, OmittedFile, OmittedFiles, RecoveryReport, RestoreReport,
     StoreProblem,
 };
+pub use rimu_store::{OutgoingEncryption, OutgoingSigning};
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use scans::{RecognizeStep, RecognizedText, ScannedFile, TextRecognizer};
 pub use sending_stop::SendingStop;

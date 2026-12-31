@@ -188,6 +188,7 @@ fn queue_alike(store: &Store, subject: &str) {
         subject,
         thread_anchor: None,
         preview: &"Long text. ".repeat(40),
+        encrypt: None,
         sign: None,
         footer: None,
         marks: None,

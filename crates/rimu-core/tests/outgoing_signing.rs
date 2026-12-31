@@ -131,6 +131,7 @@ fn draft(account: AccountId, from: Option<&str>) -> Draft {
         forward_of: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     }
 }

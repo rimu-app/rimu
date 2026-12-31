@@ -175,6 +175,7 @@ pub(crate) fn draft_of_outgoing(
         in_reply_to: None,
         quoted,
         attachments,
+        encrypt: item.encrypt.is_some(),
         adds_signature,
     };
     let answers = parsed.in_reply_to.first().cloned();

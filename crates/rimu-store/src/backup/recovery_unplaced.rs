@@ -26,6 +26,7 @@ use super::validate;
 use crate::blobs::BlobStore;
 use crate::db::Store;
 use crate::outbox::{OutboxItem, OutboxState, RemovedOutgoing, MAY_HAVE_BEEN_DELIVERED};
+use crate::outgoing_encryption::OutgoingEncryption;
 use crate::types::AccountId;
 use crate::{AttachedFile, DraftContent, DraftId, OutboxId};
 
@@ -204,6 +205,7 @@ fn removed_message(messages: &BlobStore, account: AccountId, message: &OutboxDat
         thread_anchor: message.thread_anchor.clone(),
         marks: None,
         handed_over: false,
+        encrypt: message.encrypt.as_ref().map(|way| OutgoingEncryption::parse(way).unwrap_or(OutgoingEncryption::Pgp)),
     };
     let files = message.files.iter().filter_map(attached).collect();
     RemovedOutgoing { item, raw: read(&message.file), footer: message.footer.clone(), files }

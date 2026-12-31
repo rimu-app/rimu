@@ -22,7 +22,7 @@ use rimu_mime::{
     SignedMessage,
 };
 use rimu_model::{same_mailbox, DocId};
-use rimu_store::{MergedPgpKey, NewPgpKey, PgpKeySource};
+use rimu_store::{MergedPgpKey, NewPgpKey, PgpKeySource, StoredCertificate};
 
 use crate::actions::unix_now;
 use crate::error::Result;
@@ -349,7 +349,11 @@ impl Core {
         let Some(outcome) = outcome else { return Ok(None) };
         if let SmimeOutcome::Valid(signer) = &outcome {
             if !is_file_id(doc_id) && signer.emails.iter().any(|named| same_mailbox(named, &from)) {
-                self.store().save_smime_certificate(&from, &signer.certificate, signer.not_after, unix_now())?;
+                let stored = StoredCertificate {
+                    certificate: signer.certificate.clone(),
+                    intermediates: signer.intermediates.clone(),
+                };
+                self.store().save_smime_certificate(&from, &stored, signer.not_after, unix_now())?;
             }
         }
         Ok(Some(smime_status(outcome, &from)))
@@ -409,7 +413,9 @@ impl Core {
                 return Ok(false);
             }
         }
-        self.remember_key(&found.key, &found.addr, PgpKeySource::Autocrypt)
+        // The newest announcement counts when mail is encrypted to the sender.
+        let date = parse_message(raw, &no_extract).and_then(|parsed| parsed.date).unwrap_or(0);
+        self.remember_key(&found.key, &found.addr, PgpKeySource::Autocrypt, date)
     }
 
     /// Check a sender's signatures with a key from a file the user chose
@@ -426,21 +432,23 @@ impl Core {
         if !key.emails().iter().any(|named| same_mailbox(named, &address)) {
             return Ok(SenderKeyImport::OtherAddress);
         }
-        self.remember_key(&key, &address, PgpKeySource::File)?;
+        self.remember_key(&key, &address, PgpKeySource::File, unix_now())?;
         Ok(SenderKeyImport::Added)
     }
 
     /// Store a key for an address, merged into the copy Rimu has.
     ///
-    /// Inputs: the key, the address it is for and how it came to be known.
-    /// Returns whether anything changed.
-    fn remember_key(&self, found: &PgpKey, address: &str, source: PgpKeySource) -> Result<bool> {
+    /// Inputs: the key, the address it is for, how it came to be known and
+    /// when: the date of the mail that announced it or of the choice of its
+    /// file, Unix seconds. Returns whether anything changed.
+    fn remember_key(&self, found: &PgpKey, address: &str, source: PgpKeySource, announced_at: i64) -> Result<bool> {
         let key = NewPgpKey {
             fingerprint: &found.fingerprint(),
             key_ids: &found.key_ids(),
             email: address,
             key: &found.to_bytes(),
             source,
+            announced_at,
         };
         // A copy of a key Rimu already has may bring news of it: a
         // revocation, a new subkey, a later expiry.

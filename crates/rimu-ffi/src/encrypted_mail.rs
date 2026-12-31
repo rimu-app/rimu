@@ -28,6 +28,16 @@ impl From<rimu_core::EncryptionKind> for EncryptionKind {
     }
 }
 
+impl From<EncryptionKind> for rimu_core::EncryptionKind {
+    /// Convert to the core's value.
+    fn from(kind: EncryptionKind) -> Self {
+        match kind {
+            EncryptionKind::Pgp => Self::Pgp,
+            EncryptionKind::Smime => Self::Smime,
+        }
+    }
+}
+
 /// How a draft answers a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AnswerKind {
@@ -338,6 +348,15 @@ mod tests {
         rimu.save_draft(Some(saved), reply).unwrap();
         let loaded = rimu.load_draft(saved).unwrap();
         assert!(loaded.answers_encrypted && loaded.quoted.is_some());
+
+        // To be encrypted, it is protected also when the key is gone.
+        let mut locked = loaded;
+        locked.encrypt = true;
+        let locked = rimu.save_draft(None, locked).unwrap();
+        assert!(!rimu.core.set_pgp_secret_key(account, None));
+        assert!(rimu.load_draft(locked).unwrap().answers_encrypted);
+        assert!(!rimu.load_draft(saved).unwrap().answers_encrypted);
+        assert!(rimu.core.set_pgp_secret_key(account, Some(READER_KEY)));
 
         let forward = rimu.forward_draft(id).unwrap();
         assert!(forward.answers_encrypted && forward.attachments.is_empty());

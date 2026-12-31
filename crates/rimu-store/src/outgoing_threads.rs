@@ -134,8 +134,9 @@ impl Store {
     /// Sent mailbox, before the server's copy is downloaded.
     ///
     /// Inputs: the account, the outbox id, the raw bytes and their parsed
-    /// form. Whether it is encrypted stays unknown, for the core to look. The copy is a read placeholder (`-(LOCAL_SENT_UID_BASE + id)`)
-    /// that sync never removes; the server's copy replaces it. Everybody the
+    /// form. Whether it is encrypted stays unknown, for the core to look.
+    /// The copy is a read placeholder (`-(LOCAL_SENT_UID_BASE + id)`) that
+    /// sync never removes; the server's copy replaces it. Everybody the
     /// message went to, as its outbox entry says, is counted in the address
     /// book. Returns the stored message, or `None` when the account has no Sent
     /// mailbox yet; they are counted with the server's copy then. When the

@@ -31,6 +31,7 @@ fn core(dir: &Path) -> (Core, AccountId, DraftId) {
         in_reply_to: Some(message),
         quoted: Some(QuotedOriginal { html: "<p>Hello</p><script>x()</script>".into(), text: "> Hello".into() }),
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     };
     let draft = core.store().save_draft(None, &content, 5).unwrap();
@@ -111,6 +112,7 @@ fn what_was_written_in_an_unknown_account_stays_as_drafts() {
         forward_of: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     };
     first.send(&draft, Duration::from_secs(60)).unwrap();
@@ -173,6 +175,7 @@ fn an_import_leaves_sent_mail_alone() {
         forward_of: None,
         quoted: None,
         attachments: Vec::new(),
+        encrypt: false,
         adds_signature: None,
     };
     let queued = source.send(&draft, Duration::from_secs(60)).unwrap();

@@ -139,7 +139,7 @@ impl Core {
     /// as in [`Core::relist_encrypted_mail`]: a change of the search choice or
     /// the keys has its own pass after this. Returns an error when the store
     /// cannot be written.
-    fn mark_found(&self, id: DocId, raw: &[u8]) -> Result<()> {
+    pub(crate) fn mark_found(&self, id: DocId, raw: &[u8]) -> Result<()> {
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some((parsed, source)) = self.listed_from(raw, &rimu_mime::no_extract) else { return Ok(()) };
         self.store().relist_message(id, &parsed, source)?;

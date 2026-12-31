@@ -52,6 +52,10 @@ pub enum CoreError {
     /// shown at Send, or without the signature shown; nothing was queued.
     #[error("the sender changed since Send was pressed")]
     SenderChanged,
+    /// A message that is to be encrypted cannot be: somebody has no key, the
+    /// sender's own cannot be used, or there is a Bcc. Nothing was queued.
+    #[error("{}", .0.reason())]
+    CannotEncrypt(crate::outgoing_encryption::EncryptionFailure),
     /// A folder cannot be created, renamed, moved or deleted as asked; nothing was
     /// sent to the server (or the server refused it for this reason).
     #[error(transparent)]
@@ -83,6 +87,7 @@ impl CoreError {
             | CoreError::InviteNotAnswerable
             | CoreError::SigningUnavailable(_)
             | CoreError::SenderChanged
+            | CoreError::CannotEncrypt(_)
             | CoreError::Folder(_) => None,
         }
     }

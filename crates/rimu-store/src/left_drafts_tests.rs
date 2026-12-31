@@ -86,6 +86,7 @@ fn content(account: AccountId, subject: &str) -> DraftContent {
             reduce_file_size: true,
             data: file(subject).into_bytes(),
         }],
+        encrypt: false,
         adds_signature: Some(false),
     }
 }
@@ -101,6 +102,7 @@ fn outgoing(account: AccountId) -> NewOutgoing<'static> {
         subject: "x",
         thread_anchor: None,
         preview: "x",
+        encrypt: None,
         sign: None,
         footer: None,
         marks: None,

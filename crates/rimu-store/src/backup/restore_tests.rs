@@ -781,6 +781,9 @@ fn a_backup_of_the_first_format_version_is_still_read() {
     expected.left_drafts.clear();
     // And than the files as they were attached.
     expected.accounts[0].outbox[0].files.clear();
+    // And than encrypted mail.
+    expected.accounts[0].outbox[0].encrypt = None;
+    expected.accounts[0].drafts[0].encrypts = false;
     assert_eq!(found, expected);
 }
 

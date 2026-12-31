@@ -23,6 +23,7 @@ fn mail<'a>(account: AccountId, raw: &'a [u8], rcpt_to: &'a [String], subject: &
         subject,
         thread_anchor: None,
         preview: "",
+        encrypt: None,
         sign: None,
         footer: None,
         marks: None,
@@ -235,6 +236,7 @@ fn draft_content(account: AccountId) -> DraftContent {
             reduce_file_size: false,
             data: b"attached bytes".to_vec(),
         }],
+        encrypt: false,
         adds_signature: None,
     }
 }

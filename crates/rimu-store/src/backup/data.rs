@@ -237,6 +237,9 @@ pub struct DraftData {
     pub quoted_text: Option<String>,
     /// The user's choice to add the signature, if made.
     pub adds_signature: Option<bool>,
+    /// Whether it goes encrypted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub encrypts: bool,
     /// The `Message-ID` it answers.
     pub reply_to: Option<String>,
     /// The `Message-ID` it forwards.
@@ -327,6 +330,9 @@ pub struct OutboxData {
     pub sign: Option<String>,
     /// How it was signed when it was handed to the server, as stored.
     pub signed_as: Option<String>,
+    /// How it is encrypted when it goes, as stored; none for a readable one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encrypt: Option<String>,
     /// The signature text after its quoted original.
     pub footer: Option<String>,
     /// Its files as the user attached them, where it does not say so itself.

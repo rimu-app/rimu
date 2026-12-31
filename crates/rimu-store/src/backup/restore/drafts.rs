@@ -30,8 +30,8 @@ impl Restore<'_> {
         let key = self.permanent_key(&source.key);
         self.tx.execute(
             "INSERT INTO draft (account_id, to_list, cc_list, bcc_list, subject, markdown, updated_at, from_address,
-                                quoted_html, quoted_text, adds_signature, key)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                quoted_html, quoted_text, adds_signature, key, encrypts)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 account.0,
                 list(&source.to),
@@ -44,7 +44,8 @@ impl Restore<'_> {
                 source.quoted_html,
                 source.quoted_text,
                 source.adds_signature,
-                key
+                key,
+                source.encrypts
             ],
         )?;
         let draft = crate::drafts::DraftId(self.tx.last_insert_rowid());
@@ -99,8 +100,8 @@ impl Restore<'_> {
         let key = self.permanent_key(&source.key);
         self.tx.execute(
             "INSERT INTO left_draft (id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text,
-                                     adds_signature, in_reply_to, forward_of, updated_at, key)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                     adds_signature, in_reply_to, forward_of, updated_at, key, encrypts)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 draft.0,
                 list(&source.to),
@@ -114,7 +115,8 @@ impl Restore<'_> {
                 stored(&source.reply_to)?,
                 stored(&source.forward_of)?,
                 source.updated_at,
-                key
+                key,
+                source.encrypts
             ],
         )?;
         self.files_of("left_draft_attachment", draft.0, source)?;

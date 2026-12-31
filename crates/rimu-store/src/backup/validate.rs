@@ -12,6 +12,7 @@
 use super::data::*;
 use super::error::BackupError;
 use crate::imap_security::ImapSecurity;
+use crate::outgoing_encryption::OutgoingEncryption;
 use crate::outgoing_signing::OutgoingSigning;
 use crate::rules::{MatchMode, RuleActionKind, RuleField, RuleTest};
 use crate::saved_searches::SavedSearchSort;
@@ -195,6 +196,12 @@ fn clean_account(account: &mut AccountData) {
         for way in [&mut message.sign, &mut message.signed_as] {
             *way = way.take().filter(|way| OutgoingSigning::parse(way).is_ok());
         }
+        // A word nobody knows still says that it must not go readable; what
+        // the keys allow is found out when it is sent.
+        message.encrypt = message
+            .encrypt
+            .take()
+            .map(|way| OutgoingEncryption::parse(&way).unwrap_or(OutgoingEncryption::Pgp).as_str().to_string());
         message.files.retain_mut(|file| {
             clean_file(&mut file.filename, &mut file.mime);
             file.place >= 0

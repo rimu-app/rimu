@@ -26,7 +26,7 @@ use crate::Core;
 pub const COULD_NOT_SIGN: &str = "Could not sign:";
 
 /// The `micalg` parameter of mail signed with S/MIME here (SHA-256).
-const SMIME_MICALG: &str = "sha-256";
+pub(crate) const SMIME_MICALG: &str = "sha-256";
 
 /// Why a message could not be signed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -253,7 +253,12 @@ impl Core {
     /// but is not valid yet, or is for encrypting or for a web server,
     /// never displaces one that can sign. Returns the CMS object, or why
     /// not.
-    fn smime_signature(&self, sender: &str, entity: &[u8], now: i64) -> std::result::Result<Vec<u8>, SigningFailure> {
+    pub(crate) fn smime_signature(
+        &self,
+        sender: &str,
+        entity: &[u8],
+        now: i64,
+    ) -> std::result::Result<Vec<u8>, SigningFailure> {
         let held = self.smime_credentials();
         let named: Vec<_> = held
             .items

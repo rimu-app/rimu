@@ -70,6 +70,7 @@ impl Core {
             forward_of: None,
             quoted: Some(carried.quoted),
             attachments,
+            encrypt: false,
             adds_signature: None,
         })
     }
@@ -83,8 +84,10 @@ impl Core {
     /// attachments, and the message it answers when that one is stored. The local draft takes the server
     /// copy's place: lists show it instead, and saving it replaces the copy
     /// on the server. A version another client wrote of a draft that is also
-    /// here becomes a draft of its own. Returns the draft's id, or `None` when the message is
-    /// not in a Drafts mailbox (a message opened from a file never is).
+    /// here becomes a draft of its own. An encrypted draft is decrypted and
+    /// stays one to encrypt. Returns the draft's id, or `None` when the message is
+    /// not in a Drafts mailbox (a message opened from a file never is) or is
+    /// encrypted and does not open.
     pub fn edit_draft_message(&self, doc_id: DocId) -> Result<Option<rimu_store::DraftId>> {
         if crate::file_messages::is_file_id(doc_id) {
             return Ok(None);
@@ -99,6 +102,9 @@ impl Core {
         }
         let account = self.store().message_account(doc_id)?;
         let raw = self.store().raw_message(doc_id)?;
+        if !self.opens_as_draft(&raw) {
+            return Ok(None);
+        }
         let draft = self.message_as_draft(account, &raw)?;
         let (content, answers) = (draft.content, draft.answers);
         Ok(Some(self.store().adopt_draft(doc_id, &content, answers.as_deref(), crate::actions::unix_now())?))
@@ -180,6 +186,7 @@ impl Core {
             forward_of: Some(doc_id),
             quoted: Some(original.quoted),
             attachments,
+            encrypt: false,
             adds_signature: None,
         })
     }
