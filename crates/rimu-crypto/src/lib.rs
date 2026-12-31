@@ -17,6 +17,7 @@
 mod autocrypt;
 mod ber;
 mod certificate;
+mod der_writer;
 mod pgp_decrypt;
 mod pgp_encrypt;
 mod pgp_key;
@@ -26,7 +27,11 @@ mod pgp_sign;
 mod pgp_verify;
 mod smime;
 mod smime_decrypt;
+mod smime_encrypt;
 mod smime_identity;
+mod smime_recipient;
+#[cfg(target_os = "macos")]
+mod smime_trust;
 mod user_id;
 
 pub use autocrypt::{autocrypt_field, autocrypt_key, AutocryptKey};
@@ -39,4 +44,6 @@ pub use pgp_sign::{sign_pgp, PgpSignError, PgpSignature};
 pub use pgp_verify::{pgp_signature_issuers, verify_pgp, verify_pgp_at, PgpOutcome, PgpSigner, PgpUnchecked};
 pub use smime::{smime_content, verify_smime, SmimeOutcome, SmimeSigner};
 pub use smime_decrypt::{decrypt_smime, is_smime_encrypted, KeyWrap, SmimeDecryption, SmimeIdentity, SmimeOpened};
+pub use smime_encrypt::{encrypt_smime, SmimeEncryptError};
 pub use smime_identity::{keychain_identities, KeychainIdentity, KeychainSearch, KeychainUnread};
+pub use smime_recipient::{check_smime_recipient, opens_smime, SmimeUnusable};

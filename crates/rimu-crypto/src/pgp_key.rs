@@ -518,6 +518,39 @@ impl PgpKey {
         self.encryption_key_at(Timestamp::from_secs(at)).is_some()
     }
 
+    /// Whether mail could be encrypted to this key once and no longer can
+    /// only because its time ran out.
+    ///
+    /// Input: the moment as Unix seconds. Returns true when the primary key
+    /// or the subkey for encrypting had expired by then and was good right
+    /// before that; false for a key mail can be encrypted to, a revoked one
+    /// and one that was never made for encrypting.
+    pub fn encryption_expired_at(&self, at: u32) -> bool {
+        if self.can_encrypt_at(at) {
+            return false;
+        }
+        let primary = &self.key.primary_key;
+        let is_revoked = self
+            .key
+            .details
+            .revocation_signatures
+            .iter()
+            .any(|sig| sig.typ() == Some(SignatureType::KeyRevocation) && sig.verify_key(primary).is_ok());
+        if is_revoked {
+            return false;
+        }
+        let end = |created: Timestamp, signature: &Signature| {
+            let lifetime = signature.key_expiration_time().and_then(|duration| duration.as_secs())?;
+            created.as_secs().checked_add(lifetime).filter(|_| lifetime > 0)
+        };
+        let of_primary = self.self_signatures().into_iter().filter_map(|sig| end(primary.created_at(), sig));
+        let of_subkeys = self.key.public_subkeys.iter().flat_map(|sub| {
+            let bindings = sub.signatures.iter().filter(|sig| sig.typ() == Some(SignatureType::SubkeyBinding));
+            bindings.filter_map(move |sig| end(sub.key.created_at(), sig))
+        });
+        of_primary.chain(of_subkeys).filter(|end| *end <= at).any(|end| self.can_encrypt_at(end - 1))
+    }
+
     /// Whether the key's owner reads AES-256 by its own account.
     ///
     /// Input: the moment. Returns whether the self-signature in force

@@ -5,7 +5,9 @@
 //! passphrase is unlocked once, on import, and the caller stores the
 //! unlocked bytes somewhere that is itself protected (on the Mac, the
 //! Keychain). Rimu never asks for a passphrase again after that, and never
-//! writes a secret key to a place of its own choosing.
+//! writes a secret key to a place of its own choosing. A key the user takes
+//! to another program leaves locked with a passphrase
+//! ([`PgpSecretKey::export_armored`]).
 
 use std::io::Cursor;
 
@@ -18,7 +20,8 @@ use pgp::crypto::hash::HashAlgorithm;
 use pgp::crypto::sym::SymmetricKeyAlgorithm;
 use pgp::packet::SignatureType;
 use pgp::ser::Serialize;
-use pgp::types::{CompressionAlgorithm, KeyDetails, Password, SecretParams, Tag};
+use pgp::types::{CompressionAlgorithm, KeyDetails, KeyVersion, Password, S2kParams, SecretParams, StringToKey, Tag};
+use rand::Rng;
 use smallvec::smallvec;
 use zeroize::Zeroizing;
 
@@ -26,6 +29,11 @@ use crate::pgp_key::PgpKey;
 
 /// The largest key file read, in bytes.
 const MAX_KEY_BYTES: usize = 1024 * 1024;
+
+/// How much hashing turns the passphrase of an exported key into a key, in
+/// the coded form of RFC 9580 section 3.7.1.3: 65,011,712 bytes, the most
+/// the format can say.
+const EXPORT_HASH_COUNT: u8 = 255;
 
 /// Why a key file could not be taken in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +168,56 @@ impl PgpSecretKey {
     pub fn public_armored(&self) -> String {
         self.key.to_public_key().to_armored_string(ArmorOptions::default()).unwrap_or_default()
     }
+
+    /// The whole key, secret half included, as an ASCII-armored text file
+    /// locked with a passphrase, for the user to keep or to take to
+    /// another program.
+    ///
+    /// Input: the passphrase, used exactly as given. The primary key and
+    /// every subkey are locked with it (see `export_lock` for how); this
+    /// key stays unlocked. Returns the text
+    /// (`-----BEGIN PGP PRIVATE KEY BLOCK-----` …), which
+    /// [`PgpSecretKey::import`] and GnuPG read, or `None` when the
+    /// passphrase is empty or a part cannot be locked. No text ever holds
+    /// a part that is not locked.
+    pub fn export_armored(&self, passphrase: &str) -> Option<Zeroizing<String>> {
+        if passphrase.is_empty() {
+            return None;
+        }
+        let passphrase = Password::from(passphrase);
+        let mut key = self.key.clone();
+        let lock = export_lock(key.primary_key.version())?;
+        key.primary_key.set_password_with_s2k(&passphrase, lock).ok()?;
+        for sub in &mut key.secret_subkeys {
+            let lock = export_lock(sub.key.version())?;
+            sub.key.set_password_with_s2k(&passphrase, lock).ok()?;
+        }
+        key.to_armored_string(ArmorOptions::default()).ok().map(Zeroizing::new)
+    }
+}
+
+/// How one part of an exported key is locked with its passphrase.
+///
+/// Input: the version of that part. A version 4 key gets the form GnuPG
+/// 2.2 and later import: AES-256 in CFB mode with a SHA-1 check, under a
+/// key made from the passphrase with salted, iterated SHA-256. A version 6
+/// key, which only programs that follow RFC 9580 read, gets the form that
+/// standard recommends for it (AES-256 in OCB mode, Argon2). Returns the
+/// parameters with a fresh salt and initialization vector, or `None` for a
+/// version that is not exported.
+fn export_lock(version: KeyVersion) -> Option<S2kParams> {
+    let mut rng = rand::rng();
+    match version {
+        KeyVersion::V4 => {
+            let sym_alg = SymmetricKeyAlgorithm::AES256;
+            let mut iv = vec![0u8; sym_alg.block_size()];
+            rng.fill_bytes(&mut iv);
+            let s2k = StringToKey::new_iterated(&mut rng, HashAlgorithm::Sha256, EXPORT_HASH_COUNT);
+            Some(S2kParams::Cfb { sym_alg, s2k, iv: iv.into() })
+        }
+        KeyVersion::V6 => Some(S2kParams::new_default(&mut rng, version)),
+        KeyVersion::V2 | KeyVersion::V3 | KeyVersion::V5 | KeyVersion::Other(_) => None,
+    }
 }
 
 /// Whether a key has a key that can sign data, its dates aside.
@@ -292,6 +350,65 @@ mod tests {
     fn a_key_with_a_signing_subkey_alone_is_taken_in() {
         let signs = SubkeyParamsBuilder::default().key_type(KeyType::Ed25519Legacy).can_sign(true).build().unwrap();
         assert!(PgpSecretKey::import(&key_file(KeyType::Ed25519Legacy, false, vec![signs]), None).is_ok());
+    }
+
+    /// How each secret part of a key file is locked, the primary key first.
+    ///
+    /// Input: the key file, ASCII-armored. Returns the parameters of every
+    /// part and fails the test when one is not locked.
+    fn locks(armored: &str) -> Vec<S2kParams> {
+        let (key, _) = SignedSecretKey::from_string(armored).unwrap();
+        let subkeys = key.secret_subkeys.iter().map(|sub| sub.key.secret_params());
+        std::iter::once(key.primary_key.secret_params())
+            .chain(subkeys)
+            .map(|params| match params {
+                SecretParams::Plain(_) => panic!("a part of the exported key is not locked"),
+                SecretParams::Encrypted(encrypted) => encrypted.string_to_key_params().clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_exported_key_opens_with_its_passphrase_only() {
+        let key = PgpSecretKey::generate("Gleb", "gleb@work.example").unwrap();
+        let exported = key.export_armored("correct horse").unwrap();
+        assert!(exported.starts_with("-----BEGIN PGP PRIVATE KEY BLOCK-----"), "{}", *exported);
+        let again = PgpSecretKey::import(exported.as_bytes(), Some("correct horse")).unwrap();
+        assert_eq!(*again.to_bytes(), *key.to_bytes(), "the same key, unlocked");
+        let import = |passphrase| PgpSecretKey::import(exported.as_bytes(), passphrase).unwrap_err();
+        assert_eq!(import(Some("Correct horse")), PgpImportError::WrongPassphrase);
+        assert_eq!(import(None), PgpImportError::NeedsPassphrase);
+        // The key in memory is still unlocked.
+        assert!(PgpSecretKey::from_bytes(&key.to_bytes()).is_some());
+    }
+
+    #[test]
+    fn every_part_of_an_exported_key_is_locked_the_way_gnupg_reads() {
+        let signs = SubkeyParamsBuilder::default().key_type(KeyType::Ed25519Legacy).can_sign(true).build().unwrap();
+        let decrypts = SubkeyParamsBuilder::default()
+            .key_type(KeyType::ECDH(ECCCurve::Curve25519Legacy))
+            .can_encrypt(EncryptionCaps::All)
+            .build()
+            .unwrap();
+        let bytes = key_file(KeyType::Ed25519Legacy, true, vec![signs, decrypts]);
+        let exported = PgpSecretKey::import(&bytes, None).unwrap().export_armored("correct horse").unwrap();
+        let locks = locks(&exported);
+        assert_eq!(locks.len(), 3, "the primary key and two subkeys");
+        let mut salts = Vec::new();
+        for lock in &locks {
+            let S2kParams::Cfb { sym_alg: SymmetricKeyAlgorithm::AES256, s2k, .. } = lock else { panic!("{lock:?}") };
+            let StringToKey::IteratedAndSalted { hash_alg: HashAlgorithm::Sha256, salt, count } = s2k else {
+                panic!("{s2k:?}")
+            };
+            assert_eq!(*count, EXPORT_HASH_COUNT);
+            assert!(!salts.contains(salt), "each part has a salt of its own");
+            salts.push(*salt);
+        }
+    }
+
+    #[test]
+    fn a_key_is_not_exported_without_a_passphrase() {
+        assert!(PgpSecretKey::generate("", "a@b.example").unwrap().export_armored("").is_none());
     }
 
     #[test]

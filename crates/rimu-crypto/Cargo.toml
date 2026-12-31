@@ -20,12 +20,20 @@ zeroize = "1"
 
 # S/MIME content ciphers (the versions rPGP already brings in): AES and,
 # for mail from old programs, triple DES, in CBC mode; AES-GCM.
-aes = "0.9"
+aes = { version = "0.9", features = ["zeroize"] }
 cbc = { version = "0.2", features = ["alloc"] }
 des = "0.9"
 aes-gcm = "0.11"
 # Reads the certificate a recipient entry is matched against.
 x509-cert = { version = "0.3", default-features = false }
+
+# S/MIME key wrapping for outgoing mail (again rPGP's versions): RSA, and
+# for elliptic curve certificates a key agreement with AES key wrap.
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdh"] }
+aes-kw = { version = "0.3", features = ["zeroize"] }
+sha2 = "0.11"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Apple's Security framework: CMS decoding and certificate trust for S/MIME.
@@ -36,8 +44,9 @@ core-foundation = "0.10"
 
 [dev-dependencies]
 rimu-mime.workspace = true
-# Stands in for the Keychain's private key in the S/MIME decryption tests.
-rsa = "0.10"
 base64 = "0.22"
+# Reads the tests' elliptic curve keys (`rsa`, which stands in for the
+# Keychain's private key in the S/MIME tests, reads its own).
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "pkcs8"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdh", "pkcs8"] }
 sha1 = "0.11"
-sha2 = "0.11"

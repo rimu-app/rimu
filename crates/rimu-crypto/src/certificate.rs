@@ -21,13 +21,24 @@ const EMAIL_ADDRESS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.11
 const SMTP_UTF8_MAILBOX: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.8.9");
 const SUBJECT_ALT_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.17");
 /// The key usage extension.
-pub(crate) const KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15");
+const KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15");
 /// The extended key usage extension.
 const EXTENDED_KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37");
 /// The extended key usage that allows everything.
 const ANY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37.0");
 /// The extended key usage for protecting mail.
 const EMAIL_PROTECTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.4");
+
+// Key usages, as bits of the first byte of the extension's bit string. DER
+// numbers the bits of a bit string from the top.
+/// The key usage of a key that signs.
+const DIGITAL_SIGNATURE: u8 = 0b1000_0000;
+/// The key usage `nonRepudiation`, also called `contentCommitment`.
+const NON_REPUDIATION: u8 = 0b0100_0000;
+/// The key usage of an RSA key that message keys are encrypted with.
+pub(crate) const KEY_ENCIPHERMENT: u8 = 0b0010_0000;
+/// The key usage of an elliptic curve key that keys are agreed on with.
+pub(crate) const KEY_AGREEMENT: u8 = 0b0000_1000;
 
 /// What a certificate says about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,30 +165,56 @@ pub(crate) fn named_addresses(certificate: &Certificate) -> NamedAddresses {
 /// does not depend on what a system update makes of that policy, and it
 /// is the one a certificate for signing outgoing mail is chosen by.
 ///
-/// Input: the certificate. Two extensions can limit it. Extended key
-/// usage: none means no limit; otherwise it must list mail protection
-/// or "any" (a web server's certificate does not). Key usage: none
-/// means no limit; otherwise it must allow `digitalSignature` or
-/// `nonRepudiation` (RFC 8550, section 4.4.2), so a certificate made
-/// only for encrypting to its holder signs nothing. Returns false too
-/// when an extension that is present cannot be read.
+/// Input: the certificate. Two extensions can limit it: extended key
+/// usage must allow mail ([`allows_mail`]; a web server's certificate does
+/// not), and key usage must allow `digitalSignature` or `nonRepudiation`
+/// (RFC 8550, section 4.4.2), so a certificate made only for encrypting to
+/// its holder signs nothing. Returns false too when an extension that is
+/// present cannot be read.
 pub(crate) fn allows_signing_mail(certificate: &Certificate) -> bool {
-    let Some(extensions) = certificate.tbs_certificate().extensions() else {
-        return true;
-    };
-    let extension = |id: ObjectIdentifier| extensions.iter().find(|extension| extension.extn_id == id);
-    let for_mail = extension(EXTENDED_KEY_USAGE).is_none_or(|extension| {
+    allows_mail(certificate) && allows_key_use(certificate, DIGITAL_SIGNATURE | NON_REPUDIATION)
+}
+
+/// Whether a certificate's extended key usage lets it be used for mail.
+///
+/// Input: the certificate. Returns true when it has no such extension,
+/// which means no limit, or the extension lists mail protection or "any";
+/// false otherwise and when the extension cannot be read.
+pub(crate) fn allows_mail(certificate: &Certificate) -> bool {
+    extension(certificate, EXTENDED_KEY_USAGE).is_none_or(|extension| {
         Vec::<ObjectIdentifier>::from_der(extension.extn_value.as_bytes())
             .is_ok_and(|usages| usages.iter().any(|usage| *usage == EMAIL_PROTECTION || *usage == ANY_USAGE))
-    });
-    let for_signing = extension(KEY_USAGE).is_none_or(|extension| {
-        // Bit 0 is digitalSignature and bit 1 nonRepudiation; DER
-        // numbers the bits of a bit string from the top of its first
-        // byte.
+    })
+}
+
+/// Whether a certificate's key usage lets its key do something.
+///
+/// Inputs: the certificate and the key usages that would do, as bits of the
+/// extension's first byte ([`KEY_ENCIPHERMENT`] and the others). Returns
+/// true when it has no such extension, which means no limit, or the
+/// extension has one of the bits; false otherwise and when the extension
+/// cannot be read.
+pub(crate) fn allows_key_use(certificate: &Certificate, usages: u8) -> bool {
+    extension(certificate, KEY_USAGE).is_none_or(|extension| {
         BitString::from_der(extension.extn_value.as_bytes())
-            .is_ok_and(|bits| bits.raw_bytes().first().is_some_and(|first| first & 0b1100_0000 != 0))
-    });
-    for_mail && for_signing
+            .is_ok_and(|bits| bits.raw_bytes().first().is_some_and(|first| first & usages != 0))
+    })
+}
+
+/// Whether a certificate has a Key Usage extension.
+///
+/// Input: the certificate. Returns true when it does, readable or not.
+#[cfg(target_os = "macos")]
+pub(crate) fn has_key_usage(certificate: &Certificate) -> bool {
+    extension(certificate, KEY_USAGE).is_some()
+}
+
+/// One extension of a certificate.
+///
+/// Inputs: the certificate and the extension's identifier. Returns the
+/// extension, or `None` when the certificate does not have it.
+fn extension(certificate: &Certificate, id: ObjectIdentifier) -> Option<&x509_cert::ext::Extension> {
+    certificate.tbs_certificate().extensions()?.iter().find(|extension| extension.extn_id == id)
 }
 
 /// Who issued a certificate, in a word or two.

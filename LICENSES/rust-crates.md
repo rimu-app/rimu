@@ -302,6 +302,7 @@ adds is below. The source of every crate is at the address given, and as
 | pin-project | 1.2.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/taiki-e/pin-project> |
 | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/taiki-e/pin-project-lite> |
 | pin-utils | 0.1.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/pin-utils> |
+| pkcs1 | 0.8.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
 | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
 | plain | 0.2.3 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/randomites/plain> |
 | png | 0.18.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/image-rs/image-png> |

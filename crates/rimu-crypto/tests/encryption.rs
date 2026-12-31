@@ -18,6 +18,8 @@ const CONTENT: &[u8] = b"Content-Type: text/plain; charset=utf-8\r\n\r\nThe door
 
 /// A key that expired on 1 June 2020.
 const EXPIRED: &[u8] = include_bytes!("fixtures/pgp-expired.key");
+/// A key that signs and encrypts and expired on 1 June 2020.
+const RAN_OUT: &[u8] = include_bytes!("fixtures/pgp-recipient-expired.key");
 /// Anna's key, which only signs.
 const SIGNS_ONLY: &[u8] = include_bytes!("fixtures/pgp-anna.key");
 
@@ -130,6 +132,17 @@ fn a_key_that_cannot_be_encrypted_to_stops_the_message() {
     }
     assert!(me.public_key().can_encrypt_at(now()));
     assert!(!me.public_key().can_encrypt_at(1_000_000_000), "before the key was made");
+}
+
+#[test]
+fn a_key_that_ran_out_is_told_from_one_that_never_encrypted() {
+    let expired = PgpKey::from_bytes_unnamed(RAN_OUT).unwrap();
+    assert!(!expired.can_encrypt_at(now()) && expired.encryption_expired_at(now()));
+    assert!(!expired.encryption_expired_at(1_580_000_000), "it was good in January 2020");
+    for never in [SIGNS_ONLY, EXPIRED] {
+        assert!(!PgpKey::from_bytes_unnamed(never).unwrap().encryption_expired_at(now()));
+    }
+    assert!(!key("anna@petrova.example").public_key().encryption_expired_at(now()));
 }
 
 #[test]

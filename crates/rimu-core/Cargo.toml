@@ -23,6 +23,7 @@ rimu-crypto.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+zeroize = "1"
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -35,7 +36,6 @@ base64 = "0.22"
 rsa = "0.10"
 sha1 = "0.11"
 sha2 = "0.11"
-zeroize = "1"
 # Makes keys and signed-and-encrypted messages with chosen dates in the
 # encrypted-mail tests (through rimu-crypto's tests/forge).
 pgp = { version = "0.23.1", default-features = false }
