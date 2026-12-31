@@ -261,7 +261,6 @@ fn the_simplified_style_reads_the_theme_and_keeps_lines_readable() {
         ".rimu-simple{margin:4px 0;max-width:640px;line-height:1.4667}",
         ".rimu-simple a{color:var(--rimu-text-accent,",
         ".rimu-simple td,.rimu-simple th{",
-        ".rimu-simple pre{white-space:pre-wrap}",
     ] {
         assert!(BASE_STYLE.contains(needle), "{needle}");
     }

@@ -281,6 +281,34 @@ final class BodyFitWebTests: XCTestCase {
         XCTAssertLessThan(cell, 54, "two lines of whole words at most")
     }
 
+    /// A long preformatted line (a quoted diff) wraps, so the text around it
+    /// keeps its size and nothing is cut off, also inside a layout table.
+    func testLongPreformattedLineWrapsWithoutZoom() async throws {
+        let row: String = "&gt; +| `water-plants` | " + String(repeating: "Waters every plant on the balcony. ", count: 12) + "|"
+        let quoted: String = "<p>In <a href=\"https://example.com\">docs/garden.md</a>:</p><pre style=\"color:#555\">\(row)\n&gt; +| `rest` | Waits. |</pre><p>Looks good.</p>"
+        let layoutTable: String = "<table width=\"100%\"><tr><td>\(quoted)</td></tr></table>"
+        for body: String in [quoted, layoutTable] {
+            for width: CGFloat in [360, 900] {
+                let stage: Stage = try await show(try document(body: body), width: width)
+                defer { stage.window.close() }
+                XCTAssertEqual(stage.webView.pageZoom, 1, "\(width)")
+                XCTAssertFalse(stage.webView.scrollsSideways, "\(width)")
+                let overflow: Double = try await number(
+                    "document.documentElement.scrollWidth - document.documentElement.clientWidth", in: stage.webView)
+                XCTAssertLessThanOrEqual(overflow, 1, "\(width)")
+            }
+        }
+    }
+
+    /// Mail that sets how its preformatted text wraps keeps its own rule.
+    func testMailThatForbidsWrappingIsStillZoomedOut() async throws {
+        let line: String = String(repeating: "one two three ", count: 60)
+        let stage: Stage = try await show(try document(body: "<pre style=\"white-space:pre\">\(line)</pre>"), width: 600)
+        defer { stage.window.close() }
+        XCTAssertEqual(stage.webView.pageZoom, BodyFit.minimumScale, accuracy: 0.0001)
+        XCTAssertTrue(stage.webView.scrollsSideways)
+    }
+
     /// The ratings table keeps whole words in its header: every header cell
     /// is one line high, at page zoom 1 and zoomed out in a narrower pane.
     func testRatingsTableKeepsWholeWords() async throws {

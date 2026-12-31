@@ -19,7 +19,9 @@ use crate::sanitize::RemoteContent;
 /// sets no colours of its own, keeps wide images inside the pane, lets a
 /// long word or link wrap where it would overflow its box
 /// (`overflow-wrap:break-word`; not `anywhere`, which would also let a table
-/// squeeze its columns narrower than their words and cut them mid-word), and styles
+/// squeeze its columns narrower than their words and cut them mid-word), wraps
+/// long preformatted lines (one would otherwise make the app zoom the whole
+/// mail out to fit it), and styles
 /// the placeholder of a blocked image (`.rimu-blocked`; the design's
 /// bg/inset, border/strong, text/tertiary and icon colours for both
 /// appearances). Each of those colours reads a `--rimu-*` custom property
@@ -50,6 +52,7 @@ body{font:var(--rimu-font-size,15px)/1.5 var(--rimu-font,-apple-system,system-ui
 margin:16px 20px;overflow-wrap:break-word}\
 img{max-width:100%;height:auto}\
 pre,code{font:calc(var(--rimu-font-size,15px) - 2px)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
+pre{white-space:pre-wrap}\
 blockquote{margin:0 0 0 12px;padding-left:12px;border-left:2px solid color-mix(in srgb,currentColor 25%,transparent)}\
 .rimu-blocked{display:inline-block;position:relative;box-sizing:border-box;width:100%;height:48px;\
 max-width:100%;overflow:hidden;vertical-align:top;\
@@ -85,7 +88,6 @@ margin:0 0 12px;font-size:1em;font-weight:600}\
 .rimu-simple table{border-collapse:collapse}\
 .rimu-simple td,.rimu-simple th{padding:3px 16px 3px 0;text-align:left;vertical-align:top}\
 .rimu-simple th{font-weight:600}\
-.rimu-simple pre{white-space:pre-wrap}\
 .rimu-simple>:last-child,.rimu-simple>:last-child>:last-child,\
 .rimu-simple>:last-child>:last-child>:last-child{margin-bottom:0}\
 @media (prefers-color-scheme:dark){\
@@ -240,6 +242,12 @@ mod tests {
             .contains(".rimu-simple td,.rimu-simple th{padding:3px 16px 3px 0;text-align:left;vertical-align:top}"));
         // Plain text has no tables, so its own wrapper may break anywhere.
         assert!(render_plain_text("x").contains("overflow-wrap: anywhere;"));
+    }
+
+    #[test]
+    fn preformatted_text_wraps() {
+        // One long line would otherwise make the app zoom the whole mail out.
+        assert!(BASE_STYLE.contains("}pre{white-space:pre-wrap}"));
     }
 
     #[test]
