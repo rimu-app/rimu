@@ -1,5 +1,5 @@
 //! Signed and encrypted mail: checking signatures, opening mail encrypted
-//! to the user and signing what the user sends, with OpenPGP (RFC 9580,
+//! to the user, and signing and encrypting what the user sends, with OpenPGP (RFC 9580,
 //! with rPGP) and S/MIME (RFC 8551, with the macOS Security framework).
 //!
 //! The crate works on bytes that `rimu-mime` took out of a message: the
@@ -18,6 +18,7 @@ mod autocrypt;
 mod ber;
 mod certificate;
 mod pgp_decrypt;
+mod pgp_encrypt;
 mod pgp_key;
 mod pgp_policy;
 mod pgp_secret;
@@ -28,9 +29,10 @@ mod smime_decrypt;
 mod smime_identity;
 mod user_id;
 
-pub use autocrypt::{autocrypt_key, AutocryptKey};
+pub use autocrypt::{autocrypt_field, autocrypt_key, AutocryptKey};
 pub use certificate::{certificate_info, CertificateInfo};
 pub use pgp_decrypt::{decrypt_pgp, PgpDecryption, PgpOpened};
+pub use pgp_encrypt::{encrypt_pgp, PgpEncryptError};
 pub use pgp_key::PgpKey;
 pub use pgp_secret::{PgpImportError, PgpSecretKey};
 pub use pgp_sign::{sign_pgp, PgpSignError, PgpSignature};

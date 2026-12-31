@@ -21,11 +21,11 @@
 
 use std::io::Cursor;
 
-use pgp::composed::SignedKeyDetails;
-use pgp::composed::{Deserializable, Message, SignedPublicKey, SignedPublicSubKey};
+use pgp::composed::{Deserializable, Message, SignedKeyDetails, SignedPublicKey, SignedPublicSubKey};
+use pgp::crypto::sym::SymmetricKeyAlgorithm;
 use pgp::packet::{RevocationCode, Signature, SignatureType};
 use pgp::ser::Serialize;
-use pgp::types::{Fingerprint, KeyDetails, Tag, Timestamp};
+use pgp::types::{Fingerprint, KeyDetails, SignedUser, Tag, Timestamp};
 
 use crate::pgp_policy::{hash_accepted, signature_expired};
 use crate::user_id::{email_of, mailbox_of};
@@ -422,28 +422,10 @@ impl PgpKey {
     /// copy holds only later self-signatures or bindings, and
     /// [`Standing::NotGood`] otherwise.
     pub(crate) fn standing_at(&self, signer: Signer, at: Timestamp) -> Standing {
-        if self.emails.is_empty() {
-            return Standing::NotGood;
-        }
-        let primary = &self.key.primary_key;
-        let revocations = self
-            .key
-            .details
-            .revocation_signatures
-            .iter()
-            .filter(|sig| sig.typ() == Some(SignatureType::KeyRevocation) && sig.verify_key(primary).is_ok());
-        if revoked_at(revocations, at) || at < primary.created_at() {
-            return Standing::NotGood;
-        }
-        let self_signature = match in_force_at(self.self_signatures(), at) {
-            InForce::Found(signature) => signature,
-            InForce::RunOut => return Standing::NotGood,
-            InForce::OnlyLater | InForce::Nothing => return Standing::Unknown,
+        let self_signature = match self.primary_signature_at(at) {
+            Ok(signature) => signature,
+            Err(standing) => return standing,
         };
-        let expiry = self_signature.key_expiration_time().and_then(|duration| duration.as_secs());
-        if !in_lifetime(primary.created_at(), expiry, at) {
-            return Standing::NotGood;
-        }
         match signer {
             Signer::Primary => {
                 let flags = self_signature.key_flags();
@@ -460,6 +442,153 @@ impl PgpKey {
                 None => Standing::NotGood,
             },
         }
+    }
+
+    /// The self-signature that says what the certificate was worth at a
+    /// moment, when it was good at all.
+    ///
+    /// Input: the moment. Returns the newest self-signature made by then
+    /// that had not run out, for a certificate that names somebody, was
+    /// not revoked, had been made and had not expired by then; otherwise
+    /// how it stood ([`Standing::NotGood`] or [`Standing::Unknown`]). What
+    /// the primary key itself may be used for is in the signature's flags
+    /// and is not judged here.
+    fn primary_signature_at(&self, at: Timestamp) -> Result<&Signature, Standing> {
+        if self.emails.is_empty() {
+            return Err(Standing::NotGood);
+        }
+        let primary = &self.key.primary_key;
+        let revocations = self
+            .key
+            .details
+            .revocation_signatures
+            .iter()
+            .filter(|sig| sig.typ() == Some(SignatureType::KeyRevocation) && sig.verify_key(primary).is_ok());
+        if revoked_at(revocations, at) || at < primary.created_at() {
+            return Err(Standing::NotGood);
+        }
+        let self_signature = match in_force_at(self.self_signatures(), at) {
+            InForce::Found(signature) => signature,
+            InForce::RunOut => return Err(Standing::NotGood),
+            InForce::OnlyLater | InForce::Nothing => return Err(Standing::Unknown),
+        };
+        let expiry = self_signature.key_expiration_time().and_then(|duration| duration.as_secs());
+        if in_lifetime(primary.created_at(), expiry, at) {
+            Ok(self_signature)
+        } else {
+            Err(Standing::NotGood)
+        }
+    }
+
+    /// The key of this certificate that mail to its owner is encrypted to
+    /// at a moment.
+    ///
+    /// Input: the moment, the current time. The certificate must be good
+    /// then (as for a signature: naming somebody, not revoked, not
+    /// expired). A subkey counts when its binding in force allows
+    /// encrypting mail or files, it is not revoked or expired and its
+    /// algorithm encrypts; of several, the one made last. Without such a
+    /// subkey the primary key counts, when its own self-signature allows
+    /// encrypting and its algorithm does. A key whose flags say nothing
+    /// about encrypting is not used for it. Returns which key, or `None`
+    /// when mail cannot be encrypted to this certificate then.
+    pub(crate) fn encryption_key_at(&self, at: Timestamp) -> Option<Signer> {
+        let self_signature = self.primary_signature_at(at).ok()?;
+        let encrypts = |signature: &Signature| {
+            let flags = signature.key_flags();
+            flags.encrypt_comms() || flags.encrypt_storage()
+        };
+        let subkeys = self.key.public_subkeys.iter().enumerate();
+        let newest = subkeys
+            .filter(|(_, sub)| sub.key.algorithm().can_encrypt())
+            .filter(|(_, sub)| self.binding_at(sub, at).is_ok_and(encrypts))
+            .max_by_key(|(_, sub)| sub.key.created_at());
+        if let Some((index, _)) = newest {
+            return Some(Signer::Subkey(index));
+        }
+        (self.key.primary_key.algorithm().can_encrypt() && encrypts(self_signature)).then_some(Signer::Primary)
+    }
+
+    /// Whether mail can be encrypted to this key's owner at a moment.
+    ///
+    /// Input: the moment as Unix seconds. Returns true when the key is not
+    /// revoked or expired then and holds a key that is made for
+    /// encrypting.
+    pub fn can_encrypt_at(&self, at: u32) -> bool {
+        self.encryption_key_at(Timestamp::from_secs(at)).is_some()
+    }
+
+    /// Whether the key's owner reads AES-256 by its own account.
+    ///
+    /// Input: the moment. Returns whether the self-signature in force
+    /// lists AES-256 among the ciphers the owner prefers.
+    pub(crate) fn prefers_aes256_at(&self, at: Timestamp) -> bool {
+        self.primary_signature_at(at)
+            .is_ok_and(|signature| signature.preferred_symmetric_algs().contains(&SymmetricKeyAlgorithm::AES256))
+    }
+
+    /// The key as parsed, for the code that encrypts to it.
+    pub(crate) fn certificate(&self) -> &SignedPublicKey {
+        &self.key
+    }
+
+    /// The key cut down to what a correspondent needs: the `keydata` of an
+    /// `Autocrypt` header (Autocrypt Level 1, section 2.1.1).
+    ///
+    /// Inputs: the mailbox the key is sent for ([`rimu_model::mailbox_key`])
+    /// and the moment as Unix seconds. Kept are the primary key, the user
+    /// id of that mailbox with its newest self-signature, the direct key
+    /// signature in force if there is one, the subkey mail is encrypted
+    /// to, and the subkeys that may sign, so the owner's signatures can be
+    /// checked with it. Other user ids and other people's signatures stay
+    /// out: they are nobody's business. Returns the key in binary form, or
+    /// `None` when the key does not name the mailbox then or no mail can
+    /// be encrypted to it.
+    pub fn minimal_for(&self, mailbox: &str, at: u32) -> Option<Vec<u8>> {
+        if !self.names_mailbox_at(mailbox, at) {
+            return None;
+        }
+        let at = Timestamp::from_secs(at);
+        let encrypts = self.encryption_key_at(at)?;
+        let primary = &self.key.primary_key;
+        let user = self
+            .key
+            .details
+            .users
+            .iter()
+            .filter(|user| user.id.as_str().and_then(mailbox_of).is_some_and(|named| named == mailbox))
+            .find_map(|user| {
+                let revoked = user.signatures.iter().any(|sig| {
+                    sig.typ() == Some(SignatureType::CertRevocation)
+                        && sig.verify_certification(primary, Tag::UserId, &user.id).is_ok()
+                });
+                let own = user.signatures.iter().filter(|sig| {
+                    sig.is_certification()
+                        && sig.created().is_some()
+                        && hash_accepted(sig)
+                        && sig.verify_certification(primary, Tag::UserId, &user.id).is_ok()
+                });
+                let InForce::Found(newest) = in_force_at(own.collect(), at) else { return None };
+                (!revoked).then(|| SignedUser::new(user.id.clone(), vec![newest.clone()]))
+            })?;
+        let direct = self.key.details.direct_signatures.iter().filter(|sig| {
+            sig.typ() == Some(SignatureType::Key)
+                && sig.created().is_some()
+                && hash_accepted(sig)
+                && sig.verify_key(primary).is_ok()
+        });
+        let direct = match in_force_at(direct.collect(), at) {
+            InForce::Found(signature) => vec![signature.clone()],
+            InForce::RunOut | InForce::OnlyLater | InForce::Nothing => Vec::new(),
+        };
+        let subkeys = self.key.public_subkeys.iter().enumerate().filter_map(|(index, sub)| {
+            let signer = Signer::Subkey(index);
+            let wanted = signer == encrypts || self.standing_at(signer, at) == Standing::Good;
+            let binding = self.binding_at(sub, at).ok()?;
+            wanted.then(|| SignedPublicSubKey::new(sub.key.clone(), vec![binding.clone()]))
+        });
+        let details = SignedKeyDetails::new(Vec::new(), direct, vec![user], Vec::new());
+        SignedPublicKey::new(primary.clone(), details, subkeys.collect()).to_bytes().ok()
     }
 
     /// The self-signatures of the primary key that verify: certifications
@@ -495,12 +624,40 @@ impl PgpKey {
     /// revoked by then and this copy holds only later bindings;
     /// [`Standing::NotGood`] otherwise.
     fn subkey_standing_at(&self, sub: &SignedPublicSubKey, at: Timestamp) -> Standing {
+        let binding = match self.binding_at(sub, at) {
+            Ok(binding) => binding,
+            Err(standing) => return standing,
+        };
+        let primary = &self.key.primary_key;
+        let back_signed = binding.embedded_signature().is_some_and(|back| {
+            hash_accepted(back)
+                && back.created().is_some_and(|created| created <= at)
+                && !signature_expired(back, u64::from(at.as_secs()))
+                && back.verify_primary_key_binding(&sub.key, primary).is_ok()
+        });
+        if binding.key_flags().sign() && back_signed {
+            Standing::Good
+        } else {
+            Standing::NotGood
+        }
+    }
+
+    /// The binding that says what a subkey was worth at a moment, the
+    /// primary key's own state aside.
+    ///
+    /// Inputs: the subkey and the moment. Returns the newest binding the
+    /// primary key made by then that had not run out, for a subkey that
+    /// was not revoked, had been made and had not expired by then;
+    /// otherwise how the subkey stood: [`Standing::Unknown`] when this
+    /// copy holds only later bindings, [`Standing::NotGood`] for the rest.
+    /// What the binding allows is not judged here.
+    fn binding_at<'a>(&self, sub: &'a SignedPublicSubKey, at: Timestamp) -> Result<&'a Signature, Standing> {
         let primary = &self.key.primary_key;
         let by_primary = |sig: &&Signature| sig.verify_subkey_binding(primary, &sub.key).is_ok();
         let revocations =
             sub.signatures.iter().filter(|sig| sig.typ() == Some(SignatureType::SubkeyRevocation)).filter(by_primary);
         if revoked_at(revocations, at) || at < sub.key.created_at() {
-            return Standing::NotGood;
+            return Err(Standing::NotGood);
         }
         let bindings: Vec<&Signature> = sub
             .signatures
@@ -511,20 +668,14 @@ impl PgpKey {
             .collect();
         let binding = match in_force_at(bindings, at) {
             InForce::Found(binding) => binding,
-            InForce::OnlyLater => return Standing::Unknown,
-            InForce::RunOut | InForce::Nothing => return Standing::NotGood,
+            InForce::OnlyLater => return Err(Standing::Unknown),
+            InForce::RunOut | InForce::Nothing => return Err(Standing::NotGood),
         };
-        let back_signed = binding.embedded_signature().is_some_and(|back| {
-            hash_accepted(back)
-                && back.created().is_some_and(|created| created <= at)
-                && !signature_expired(back, u64::from(at.as_secs()))
-                && back.verify_primary_key_binding(&sub.key, primary).is_ok()
-        });
         let expiry = binding.key_expiration_time().and_then(|duration| duration.as_secs());
-        if binding.key_flags().sign() && back_signed && in_lifetime(sub.key.created_at(), expiry, at) {
-            Standing::Good
+        if in_lifetime(sub.key.created_at(), expiry, at) {
+            Ok(binding)
         } else {
-            Standing::NotGood
+            Err(Standing::NotGood)
         }
     }
 }

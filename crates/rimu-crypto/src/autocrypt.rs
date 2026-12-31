@@ -1,4 +1,5 @@
-//! Reading the key out of an `Autocrypt` header field (Autocrypt Level 1).
+//! Reading the key out of an `Autocrypt` header field (Autocrypt Level 1),
+//! and writing that field for the user's own mail.
 //!
 //! A sender's mail program puts the sender's public key into every message
 //! it sends. Nothing proves the key belongs to the sender: the field is
@@ -65,4 +66,64 @@ pub fn autocrypt_key(values: &[String], from: &str) -> Option<AutocryptKey> {
     let compact: String = keydata.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     let bytes = base64::engine::general_purpose::STANDARD.decode(compact).ok()?;
     Some(AutocryptKey { addr, key: PgpKey::from_bytes_unnamed(&bytes)? })
+}
+
+/// The longest line of base64 written, so no line passes 78 characters.
+const KEYDATA_LINE_CHARS: usize = 76;
+
+/// Write the `Autocrypt` header field that carries a key with a message.
+///
+/// Inputs: the user's key, the message's `From` address, and the moment as
+/// Unix seconds. The key goes out in its smallest useful form, naming that
+/// address alone (see [`PgpKey::minimal_for`]). The field states no wish
+/// that others encrypt to the user unasked (`prefer-encrypt`). Returns the
+/// whole field, folded, ending in CRLF; `None` when the key does not name
+/// the address, mail cannot be encrypted to it, the address is outside
+/// ASCII (a header field cannot carry it everywhere) or could not be read
+/// back out of the field, or the key is over the size readers accept.
+pub fn autocrypt_field(key: &PgpKey, from: &str, at: u32) -> Option<String> {
+    let addr = from.trim();
+    if !addr.is_ascii()
+        || addr.contains([';', '='])
+        || addr.chars().any(|c| c.is_ascii_whitespace() || c.is_ascii_control())
+    {
+        return None;
+    }
+    let minimal = key.minimal_for(&rimu_model::mailbox_key(addr), at)?;
+    let keydata = base64::engine::general_purpose::STANDARD.encode(minimal);
+    if keydata.len() > MAX_KEYDATA_CHARS {
+        return None;
+    }
+    let mut field = format!("Autocrypt: addr={addr};\r\n keydata=");
+    for line in keydata.as_bytes().chunks(KEYDATA_LINE_CHARS) {
+        field.push_str("\r\n ");
+        field.extend(line.iter().map(|&byte| char::from(byte)));
+    }
+    field.push_str("\r\n");
+    Some(field)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+    use crate::pgp_secret::PgpSecretKey;
+
+    #[test]
+    fn a_written_field_is_read_back() {
+        let key = PgpSecretKey::generate("Gleb V.", "gleb@work.example").unwrap();
+        let now = u32::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap();
+        let field = autocrypt_field(key.public_key(), "Gleb@Work.Example", now).unwrap();
+        assert!(field.lines().all(|line| line.len() <= 78), "{field}");
+        assert!(field.ends_with("\r\n") && !field.contains("\r\n\r\n"));
+        let value = field.strip_prefix("Autocrypt: ").unwrap().replace("\r\n", "");
+        let read = autocrypt_key(&[value], "gleb@work.example").unwrap();
+        assert_eq!(read.key.fingerprint(), key.public_key().fingerprint());
+        assert!(read.key.can_encrypt_at(now));
+
+        for other in ["else@work.example", "a;b@work.example", "gleb@work.example\r\nBcc: x@y.example"] {
+            assert_eq!(autocrypt_field(key.public_key(), other, now), None, "{other}");
+        }
+    }
 }

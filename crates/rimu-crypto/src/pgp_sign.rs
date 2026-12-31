@@ -40,7 +40,7 @@ pub enum PgpSignError {
 
 /// The digests a signature is made with here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Digest {
+pub(crate) enum Digest {
     /// SHA-256: every key that allows it.
     Sha256,
     /// SHA-384: ECDSA over a 384-bit curve.
@@ -61,7 +61,7 @@ impl Digest {
     /// no signature here: one whose algorithm does not sign (encryption
     /// only, or unknown) and a DSA key, which RFC 9580 §12.5 forbids
     /// signing with.
-    fn for_key(params: &PublicParams) -> Option<Self> {
+    pub(crate) fn for_key(params: &PublicParams) -> Option<Self> {
         match params {
             PublicParams::RSA(_) | PublicParams::EdDSALegacy(_) | PublicParams::Ed25519(_) => Some(Self::Sha256),
             // RFC 9580 §12.5: an implementation must not make DSA
@@ -109,7 +109,7 @@ impl Digest {
     /// The hash algorithm rPGP signs with for this digest.
     ///
     /// Returns it.
-    fn hash(self) -> HashAlgorithm {
+    pub(crate) fn hash(self) -> HashAlgorithm {
         match self {
             Self::Sha256 => HashAlgorithm::Sha256,
             Self::Sha384 => HashAlgorithm::Sha384,
@@ -150,31 +150,12 @@ impl Digest {
 /// [`PgpSignError::Failed`] when none of those that may could.
 pub fn sign_pgp(key: &PgpSecretKey, content: &[u8], now: u32) -> Result<PgpSignature, PgpSignError> {
     let at = Timestamp::from_secs(now);
-    let public = key.public_key();
-    let subkeys = key.key.secret_subkeys.iter().filter(|sub| {
-        public
-            .subkey_with(&sub.key.fingerprint())
-            .is_some_and(|signer| public.standing_at(signer, at) == Standing::Good)
-    });
-    let primary_signs = public.standing_at(Signer::Primary, at) == Standing::Good;
-    let mut tried = false;
-    let mut made = None;
-    for sub in subkeys {
-        tried = true;
-        made = sign_with(&sub.key, content, at).ok();
-        if made.is_some() {
-            break;
-        }
+    let signing_keys = signing_keys_at(key, at);
+    if signing_keys.is_empty() {
+        return Err(PgpSignError::NoSigningKey);
     }
-    if made.is_none() && primary_signs {
-        tried = true;
-        made = sign_with(&key.key.primary_key, content, at).ok();
-    }
-    let (signature, digest) = match made {
-        Some(made) => made,
-        None if tried => return Err(PgpSignError::Failed),
-        None => return Err(PgpSignError::NoSigningKey),
-    };
+    let made = signing_keys.into_iter().find_map(|signing_key| sign_with(signing_key, content, at).ok());
+    let (signature, digest) = made.ok_or(PgpSignError::Failed)?;
     // RFC 9580 §6.1: the armor of a version 6 signature carries no CRC24
     // line; that of a version 4 signature keeps it, for old readers.
     let armor = match signature.version() {
@@ -186,6 +167,24 @@ pub fn sign_pgp(key: &PgpSecretKey, content: &[u8], now: u32) -> Result<PgpSigna
     };
     let armored = DetachedSignature::new(signature).to_armored_string(armor).map_err(|_| PgpSignError::Failed)?;
     Ok(PgpSignature { armored, micalg: digest.micalg() })
+}
+
+/// The parts of a key that may sign data at a moment, in the order they
+/// are tried.
+///
+/// Inputs: the key and the moment. Returns the subkeys whose secret half
+/// is at hand and that were good for signing then, followed by the primary
+/// key if it was; empty when nothing of the key may sign then.
+pub(crate) fn signing_keys_at(key: &PgpSecretKey, at: Timestamp) -> Vec<&dyn SigningKey> {
+    let public = key.public_key();
+    let good = |signer: Signer| public.standing_at(signer, at) == Standing::Good;
+    let subkeys =
+        key.key.secret_subkeys.iter().filter(|sub| public.subkey_with(&sub.key.fingerprint()).is_some_and(good));
+    let mut keys: Vec<&dyn SigningKey> = subkeys.map(|sub| &sub.key as &dyn SigningKey).collect();
+    if good(Signer::Primary) {
+        keys.push(&key.key.primary_key);
+    }
+    keys
 }
 
 /// Make one binary signature.
@@ -200,10 +199,11 @@ pub fn sign_pgp(key: &PgpSecretKey, content: &[u8], now: u32) -> Result<PgpSigna
 /// it was made with, or [`PgpSignError::Failed`] (also for a key whose
 /// algorithm does not sign, and for a key of a version that cannot make
 /// data signatures here: 2, 3, 5 or unknown).
-fn sign_with<K>(signer: &K, content: &[u8], at: Timestamp) -> Result<(pgp::packet::Signature, Digest), PgpSignError>
-where
-    K: SigningKey + KeyDetails,
-{
+fn sign_with(
+    signer: &dyn SigningKey,
+    content: &[u8],
+    at: Timestamp,
+) -> Result<(pgp::packet::Signature, Digest), PgpSignError> {
     let failed = |_| PgpSignError::Failed;
     let digest = Digest::for_key(signer.public_params()).ok_or(PgpSignError::Failed)?;
     let (typ, algorithm, hash) = (SignatureType::Binary, signer.algorithm(), digest.hash());
@@ -224,7 +224,7 @@ where
         }
         KeyVersion::V2 | KeyVersion::V3 | KeyVersion::V5 | KeyVersion::Other(_) => return Err(PgpSignError::Failed),
     };
-    let signature = config.sign(signer, &Password::empty(), content).map_err(failed)?;
+    let signature = config.sign(&Box::new(signer), &Password::empty(), content).map_err(failed)?;
     Ok((signature, digest))
 }
 
