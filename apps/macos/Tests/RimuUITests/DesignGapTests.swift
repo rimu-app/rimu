@@ -213,7 +213,7 @@ final class DesignGapTests: XCTestCase {
                 "Extend selection",
                 "Select all", "Move", "Label", "Mark read / unread", "Print / print conversation", "Copy message / conversation as Markdown", "Save message",
                 "Show headers / raw message", "Undo",
-                "Send", "Preview", "Zen mode",
+                "Send", "Preview", "Encrypt", "Zen mode",
             ])
         XCTAssertEqual(groups[0].rows[0].keys, ["j", "k", "↓", "↑"])
         XCTAssertEqual(groups[0].rows[4].keys, ["o"])
@@ -238,7 +238,7 @@ final class DesignGapTests: XCTestCase {
         }
         XCTAssertEqual(MessageListKeys.command(for: .downArrow, shift: true), .extendSelectionDown)
         XCTAssertEqual(MessageListKeys.command(for: .upArrow, shift: true), .extendSelectionUp)
-        XCTAssertEqual(groups[2].rows.map(\.keys), [["⌘ Enter"], ["⌘ P"], ["⌘ ."]])
+        XCTAssertEqual(groups[2].rows.map(\.keys), [["⌘ Enter"], ["⌘ P"], ["⌥⌘E"], ["⌘ ."]])
         for row in groups.flatMap(\.rows) {
             XCTAssertTrue(ShortcutTable.isBound(row), row.label)
         }

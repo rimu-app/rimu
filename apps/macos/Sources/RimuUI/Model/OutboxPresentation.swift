@@ -16,6 +16,9 @@ public enum OutboxPhase: Equatable, Sendable {
     /// It was to be signed and could not be, so nothing was sent; the
     /// reason is the core's ("S/MIME certificate expired").
     case unsigned(reason: String)
+    /// It was to be encrypted and could not be, so nothing was sent; the
+    /// reason is the core's ("Tomás Ruiz’s key has expired").
+    case unencrypted(reason: String)
 }
 
 /// The colour of a row's status line.
@@ -108,6 +111,9 @@ public enum OutboxPresentation {
             if let reason = couldNotSignReason(error) {
                 return .unsigned(reason: reason)
             }
+            if let reason = couldNotEncryptReason(error) {
+                return .unencrypted(reason: reason)
+            }
             return .failed(
                 short: shortReason(error, host: host), plain: plainReason(error, host: host), attempts: entry.attempts)
         }
@@ -161,6 +167,8 @@ public enum OutboxPresentation {
         case .unsigned:
             // Figma 626:88311: the row does not count tries; the strip has the reason.
             return "Not sent · could not sign"
+        case .unencrypted:
+            return "Not sent · could not encrypt"
         }
     }
 
@@ -176,7 +184,7 @@ public enum OutboxPresentation {
             return .secondary
         case .waiting:
             return .warning
-        case .failed, .unsigned:
+        case .failed, .unsigned, .unencrypted:
             return .danger
         }
     }
@@ -203,7 +211,7 @@ public enum OutboxPresentation {
                 kind: .offline, text: "Waiting for connection · sends when you are back online", links: all)
         case .failed(_, let plain, _):
             return SendStatusStripState(kind: .failed, text: plain.isEmpty ? "Not sent" : "Not sent · \(plain)", links: all)
-        case .unsigned(let reason):
+        case .unsigned(let reason), .unencrypted(let reason):
             return SendStatusStripState(kind: .failed, text: reason.isEmpty ? "Not sent" : "Not sent · \(reason)", links: all)
         }
     }
@@ -303,11 +311,42 @@ public enum OutboxPresentation {
     /// - Parameter error: The stored error text.
     /// - Returns: The core's reason ("S/MIME certificate expired"), or `nil` for any other error.
     public static func couldNotSignReason(_ error: String) -> String? {
+        reason(after: couldNotSignPrefix, in: error)
+    }
+
+    /// What the core's error text starts with when a message could not be
+    /// encrypted (`rimu_core::COULD_NOT_ENCRYPT`).
+    static let couldNotEncryptPrefix: String = "Could not encrypt:"
+
+    /// Why a message was not encrypted, if that is why it was not sent.
+    ///
+    /// - Parameter error: The stored error text.
+    /// - Returns: The core's reason ("No key for Tomás Ruiz"), or `nil` for any other error.
+    public static func couldNotEncryptReason(_ error: String) -> String? {
+        reason(after: couldNotEncryptPrefix, in: error)
+    }
+
+    /// Whether a message was held back over keys or certificates: it was
+    /// never tried, and a retry reads them again first.
+    ///
+    /// - Parameter error: The stored error text; `nil` for none.
+    /// - Returns: Whether it could not be signed or encrypted.
+    public static func lacksCredentials(_ error: String?) -> Bool {
+        error.map { couldNotSignReason($0) != nil || couldNotEncryptReason($0) != nil } ?? false
+    }
+
+    /// The rest of an error text that starts with a prefix.
+    ///
+    /// - Parameters:
+    ///   - prefix: The prefix.
+    ///   - error: The stored error text.
+    /// - Returns: What follows it, or `nil` for a text that starts otherwise.
+    private static func reason(after prefix: String, in error: String) -> String? {
         let text: String = error.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.hasPrefix(couldNotSignPrefix) else {
+        guard text.hasPrefix(prefix) else {
             return nil
         }
-        return text.dropFirst(couldNotSignPrefix.count).trimmingCharacters(in: .whitespaces)
+        return text.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
     }
 
     /// What kind of error a stored text is.

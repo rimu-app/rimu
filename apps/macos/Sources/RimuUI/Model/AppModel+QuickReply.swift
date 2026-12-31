@@ -687,6 +687,12 @@ extension AppModel {
             let press: QuickReplyPress = quick.press
             Task { await sendQuickReply(press) }
             return true
+        case .compose(.toggleEncryption):
+            guard quick.compose.encryptionLock != nil else {
+                return false
+            }
+            Task { await quick.toggleEncryption() }
+            return true
         case .compose(let composeKey):
             let outcome: ComposeKeyOutcome = quick.compose.handle(composeKey)
             // Return in the From menu may have switched the account and its signature.
@@ -757,6 +763,7 @@ extension AppModel {
     /// - Returns: `false` while what the box shows is being used.
     private func canRetarget(_ quick: QuickReplyModel) -> Bool {
         quick.isEditing && !quick.compose.isDiscarding && !quick.compose.attachmentWarning.isChecking
+            && !quick.compose.encryption.isChecking
             && quick.compose.savedDraftID.map(compose.isQueueing) != true
     }
 

@@ -20,7 +20,8 @@ public enum ShortcutCheck: Sendable {
     /// A tab key in the main window (`KeyCommandMonitor.tabKey`).
     case tab(characters: String, key: TabKey)
     /// A compose window key (`ComposeKey.from`).
-    case compose(keyCode: UInt16, characters: String, key: ComposeKey)
+    case compose(
+        keyCode: UInt16, characters: String, modifiers: NSEvent.ModifierFlags = [.command], key: ComposeKey)
     /// `Cmd+A` in the main window while nothing is typed (`KeyCommandMonitor.selectsAll`).
     case selectAll
     /// `Cmd+Return` on a selected search result (`KeyCommandMonitor.opensResultInTab`).
@@ -144,6 +145,7 @@ public enum ShortcutTable {
             ShortcutGroup(title: "Write", rows: [
                 ShortcutRow(label: "Send", keys: [ComposeKey.sendLabel(in: preset)], checks: [.send(preset: preset)]),
                 ShortcutRow(label: "Preview", keys: ["⌘ P"], checks: [.compose(keyCode: 35, characters: "p", key: .togglePreview)]),
+                encryptRow,
                 ShortcutRow(label: "Zen mode", keys: ["⌘ ."], checks: [.compose(keyCode: 47, characters: ".", key: .toggleZen)]),
             ]),
         ]
@@ -151,6 +153,11 @@ public enum ShortcutTable {
 
     /// The label of the two copy commands' row, the same in every preset.
     private static let copyMarkdownLabel: String = "Copy message / conversation as Markdown"
+
+    /// The row of the lock's keys, the same in every preset.
+    private static let encryptRow: ShortcutRow = ShortcutRow(
+        label: "Encrypt", keys: ["⌥⌘E"],
+        checks: [.compose(keyCode: 14, characters: "e", modifiers: [.command, .option], key: .toggleEncryption)])
 
     /// The Gmail groups, in order.
     public static let groups: [ShortcutGroup] = [
@@ -224,6 +231,7 @@ public enum ShortcutTable {
         ShortcutGroup(title: "Write", rows: [
             ShortcutRow(label: "Send", keys: ["⌘ Enter"], checks: [.compose(keyCode: 36, characters: "\r", key: .send)]),
             ShortcutRow(label: "Preview", keys: ["⌘ P"], checks: [.compose(keyCode: 35, characters: "p", key: .togglePreview)]),
+            encryptRow,
             ShortcutRow(label: "Zen mode", keys: ["⌘ ."], checks: [.compose(keyCode: 47, characters: ".", key: .toggleZen)]),
         ]),
     ]
@@ -270,8 +278,8 @@ public enum ShortcutTable {
             return shortcut.key == key && shortcut.modifiers == [.option, .command]
         case .tab(let characters, let key):
             return KeyCommandMonitor.tabKey(characters: characters, modifiers: [.command]) == key
-        case .compose(let keyCode, let characters, let key):
-            return ComposeKey.from(keyCode: keyCode, characters: characters, modifiers: [.command]) == key
+        case .compose(let keyCode, let characters, let modifiers, let key):
+            return ComposeKey.from(keyCode: keyCode, characters: characters, modifiers: modifiers) == key
         case .selectAll:
             return KeyCommandMonitor.selectsAll(characters: "a", modifiers: [.command], isTyping: false)
         case .resultInTab:

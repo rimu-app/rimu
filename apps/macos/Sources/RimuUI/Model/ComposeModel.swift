@@ -297,6 +297,8 @@ public final class ComposeModel: Identifiable {
     }
     /// Recipient autocomplete.
     public let suggester: RecipientSuggester
+    /// What is known about encrypting the message (`ComposeModel+Encryption`).
+    public let encryption: ComposeEncryption = ComposeEncryption()
     /// The missing attachment warning (`ComposeModel+AttachmentWarning`).
     public let attachmentWarning: AttachmentWarning = AttachmentWarning()
     /// The templates: the menu's list and state, and the app's part of its commands.
@@ -447,6 +449,7 @@ public final class ComposeModel: Identifiable {
         self.service = service
         self.previewDebounce = previewDebounce
         refreshSigning()
+        refreshEncryption()
         vim.images = self
     }
 
@@ -535,7 +538,7 @@ public final class ComposeModel: Identifiable {
         case .escape:
             closeFromMenu()
             return .handled
-        case .tab, .send, .toggleZen, .togglePreview:
+        case .tab, .send, .toggleZen, .togglePreview, .toggleEncryption:
             return nil
         }
     }
@@ -582,6 +585,17 @@ public final class ComposeModel: Identifiable {
         suggester.update(field: field, token: RecipientTokens.trailing(text), exclude: allAddresses())
     }
 
+    /// Keep a person's name, for their chip.
+    ///
+    /// - Parameter person: The person; one without a name changes nothing.
+    func remember(_ person: Person) {
+        guard let name = person.name, !name.isEmpty else {
+            return
+        }
+        knownPeople.removeAll { SenderAddresses.same($0.email, person.email) }
+        knownPeople.append(Person(name: name, email: person.email))
+    }
+
     /// Accept the highlighted suggestion into its field, followed by ", ".
     ///
     /// - Returns: `true` when a suggestion was accepted.
@@ -590,10 +604,7 @@ public final class ComposeModel: Identifiable {
         guard let person = suggester.selected, let field = suggester.field else {
             return false
         }
-        if let name = person.name, !name.isEmpty {
-            knownPeople.removeAll { SenderAddresses.same($0.email, person.email) }
-            knownPeople.append(Person(name: name, email: person.email))
-        }
+        remember(person)
         store(RecipientTokens.accepting(person.email, in: addresses(field)), in: field)
         suggester.dismiss()
         return true
@@ -890,6 +901,10 @@ public final class ComposeModel: Identifiable {
             }
             togglePreview()
             return .handled
+        case .toggleEncryption:
+            guard encryptionLock != nil else { return .ignored }
+            Task { await self.toggleEncryption() }
+            return .handled
         }
     }
 
@@ -1068,7 +1083,7 @@ public final class ComposeModel: Identifiable {
     public func send(at scheduled: Date? = nil, pressed press: SendPress? = nil) async -> Int64? {
         // A Send already being checked for a missing attachment counts as this one.
         // A draft that is being discarded, or was (until its undo brings it back), is not sent.
-        guard phase == .editing, !attachmentWarning.isChecking, !isDiscarding, !isDiscarded else {
+        guard phase == .editing, !attachmentWarning.isChecking, !encryption.isChecking, !isDiscarding, !isDiscarded else {
             return nil
         }
         // The message goes from and to whom the editor showed when Send
@@ -1087,6 +1102,11 @@ public final class ComposeModel: Identifiable {
         sendError = nil
         beginWork(.sending)
         defer { endWork(.sending) }
+        // A message that is to be encrypted and cannot be stays here, with
+        // the reason shown; it is never sent unencrypted instead.
+        guard await encryptionAllowsSend(), phase == .editing, !isDiscarding, !isDiscarded, sendEnvelope == pressed else {
+            return nil
+        }
         guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing, !isDiscarding,
             !isDiscarded, sendEnvelope == pressed
         else {
@@ -1283,6 +1303,7 @@ public final class ComposeModel: Identifiable {
     private func draftDidChange(from old: ComposeDraft) {
         schedulePreview()
         scheduleAutosave()
+        encryptionDraftChanged(from: old)
         attachmentDraftChanged(from: old)
         templateDraftChanged(from: old)
     }

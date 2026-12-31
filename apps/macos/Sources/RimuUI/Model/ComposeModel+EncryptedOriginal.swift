@@ -8,6 +8,8 @@ public enum EncryptedOriginalText {
     public static let leftOut: String = "Encrypted · original left out"
     /// The link that puts it in.
     public static let include: String = "Include unencrypted"
+    /// The link that puts it in an encrypted answer.
+    public static let includeEncrypted: String = "Include"
     /// The quick reply's row once it is in.
     public static let included: String = "Original included · not encrypted"
     /// The last part of the original's caption in the compose window.
@@ -22,9 +24,10 @@ struct IncludedOriginal {
     let files: Set<UUID>
 }
 
-/// An answer to encrypted mail. Rimu sends unencrypted mail only, so such
-/// a reply or forward starts without the original, its files and its hidden
-/// subject; "Include unencrypted" puts them in, "Remove" takes them out.
+/// An answer to encrypted mail. One that goes out unencrypted starts without
+/// the original, its files and its hidden subject; "Include unencrypted" puts
+/// them in, "Remove" takes them out. In an encrypted answer the original is
+/// quoted as in any other, and it goes when the lock is opened.
 /// Both count as an addition while the core is asked, so a Send pressed
 /// meanwhile waits and sends what the window then shows.
 extension ComposeModel {
@@ -44,21 +47,33 @@ extension ComposeModel {
         return draft.inReplyTo.map { Answered(messageID: $0, kind: .reply) }
     }
 
-    /// Whether the original was left out because it was encrypted.
+    /// Whether the original was left out because it was encrypted, and can
+    /// be asked for: the message answered is still known.
     public var leavesOutEncryptedOriginal: Bool {
-        draft.answersEncrypted && draft.quoted == nil
+        draft.answersEncrypted && draft.quoted == nil && answered != nil
     }
 
-    /// Whether the draft carries an original that was encrypted, which goes out unencrypted.
+    /// Whether the draft carries an original that was encrypted.
     public var sendsEncryptedOriginal: Bool {
         draft.answersEncrypted && draft.quoted != nil
+    }
+
+    /// Whether the draft carries an original that was encrypted and would go out unencrypted.
+    public var exposesEncryptedOriginal: Bool {
+        sendsEncryptedOriginal && !draft.encrypts
+    }
+
+    /// The link that puts the original in: it says "unencrypted" where that is so.
+    public var includeOriginalTitle: String {
+        draft.encrypts ? EncryptedOriginalText.includeEncrypted : EncryptedOriginalText.include
     }
 
     /// "Include unencrypted": put the original into the draft with its
     /// files, and its subject unless the user wrote another. A signature
     /// placed at the very end leaves the text, as the core adds it after the
-    /// original. Nothing happens when the draft answers something else by
-    /// the time the core answers; an original that cannot be read or is too
+    /// original. Nothing happens when the draft answers something else, or
+    /// the lock was opened or closed, by the time the core answers: what was
+    /// asked for an encrypted answer never goes into a readable one. An original that cannot be read or is too
     /// large is reported as a file is.
     public func includeEncryptedOriginal() async {
         guard acceptsEdits, leavesOutEncryptedOriginal, let answered else {
@@ -66,8 +81,9 @@ extension ComposeModel {
         }
         beginAddition()
         defer { endAddition() }
+        let encrypts: Bool = draft.encrypts
         let read: Result<EncryptedOriginal, Error> = await readEncryptedOriginal(of: answered)
-        guard await handOffEnded(), leavesOutEncryptedOriginal, self.answered == answered else {
+        guard await handOffEnded(), leavesOutEncryptedOriginal, self.answered == answered, draft.encrypts == encrypts else {
             return
         }
         switch read {
@@ -92,14 +108,19 @@ extension ComposeModel {
     /// "Remove" on an original that was encrypted: take it out of the draft
     /// with its files, and its subject unless the user wrote another. For a
     /// draft opened again the core is asked what came with the original;
-    /// when it cannot say, the original goes and a note asks to check the rest.
-    public func removeEncryptedOriginal() async {
-        guard acceptsEdits, sendsEncryptedOriginal, let answered else {
+    /// when it cannot say, or the message answered is gone, the original
+    /// goes and a note asks to check the rest.
+    ///
+    /// - Parameter openingLock: Whether the message stops being encrypted by
+    ///   the same change, so it is never unencrypted with the original in
+    ///   it. It stays encrypted while the subject and files are to be checked.
+    public func removeEncryptedOriginal(openingLock: Bool = false) async {
+        guard acceptsEdits, sendsEncryptedOriginal else {
             return
         }
         beginAddition()
         defer { endAddition() }
-        if includedOriginal == nil {
+        if includedOriginal == nil, let answered {
             let read: Result<EncryptedOriginal, Error> = await readEncryptedOriginal(of: answered)
             guard await handOffEnded(), sendsEncryptedOriginal, self.answered == answered else {
                 return
@@ -115,6 +136,9 @@ extension ComposeModel {
             if updated.subject == included.original.subject {
                 updated.subject = included.original.withheldSubject
             }
+        }
+        if openingLock, included != nil {
+            updated.encrypts = false
         }
         includedOriginal = nil
         quotedRendering = nil

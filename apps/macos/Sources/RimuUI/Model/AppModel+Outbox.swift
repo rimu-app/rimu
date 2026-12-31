@@ -90,7 +90,7 @@ extension AppModel {
 
     /// Retry: make the message due at once, then deliver its account now;
     /// the Outbox and the open conversations' outgoing rows follow. A
-    /// message that could not be signed has the keys and certificates
+    /// message that could not be signed or encrypted has the keys and certificates
     /// read again first, so what was added or replaced since launch is used.
     ///
     /// - Parameter id: The outbox id.
@@ -98,7 +98,7 @@ extension AppModel {
         guard let entry = outbox.entries.first(where: { $0.id == id }) else {
             return
         }
-        if entry.error.flatMap(OutboxPresentation.couldNotSignReason) != nil {
+        if OutboxPresentation.lacksCredentials(entry.error) {
             await rereadCredentials()
         }
         let service: MailService = self.service

@@ -203,7 +203,7 @@ final class KeymapTests: XCTestCase {
                 "Extend selection", "Select all",
                 "Move", "Mark read / unread", "Print / print conversation",
                 "Copy message / conversation as Markdown", "Save message", "Show headers / raw message", "Undo",
-                "Send", "Preview", "Zen mode",
+                "Send", "Preview", "Encrypt", "Zen mode",
             ])
         XCTAssertEqual(
             apple.flatMap(\.rows).map(\.keys),
@@ -211,7 +211,7 @@ final class KeymapTests: XCTestCase {
                 ["↓", "↑"], ["→", "←"], ["⌘O"], ["⌘ Enter"], ["⌘1–9"], ["⌘W"], ["⇧⌘N"], ["⌥⌘F"], ["↓"], ["⌘S"], ["⌘F"], ["⌘K"],
                 ["⌃⌘A"], ["Delete", "⌘ Delete"], ["⇧⌘J"], ["⌃B"], ["⌘R", "⇧⌘R", "⇧⌘F"], ["⌘N"], ["⇧⌘L"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
                 ["⌃⌘M"], ["⇧⌘U"], ["⌘P", "⌥⌘P"], ["⇧⌘C", "⌥⌘C"], ["⇧⌘S"], ["⇧⌘H", "⌥⌘U"], ["⌘Z"],
-                ["⇧⌘D"], ["⌘ P"], ["⌘ ."],
+                ["⇧⌘D"], ["⌘ P"], ["⌥⌘E"], ["⌘ ."],
             ])
         let outlook: [ShortcutGroup] = ShortcutTable.groups(for: .outlook)
         XCTAssertEqual(outlook.flatMap(\.rows).map(\.label), apple.flatMap(\.rows).map(\.label))
@@ -222,7 +222,7 @@ final class KeymapTests: XCTestCase {
                 ["⌘S"], ["⌘F"], ["⌘K"],
                 ["⌃E"], ["Delete", "⌘ Delete"], ["⇧⌘J"], ["⌃B"], ["⌘R", "⇧⌘R", "⌘J"], ["⌘N"], ["⌃5"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
                 ["⇧⌘M"], ["⌘T", "⇧⌘T"], ["⌘P", "⌥⌘P"], ["⇧⌘C", "⌥⌘C"], ["⇧⌘S"], ["⇧⌘H", "⌥⌘U"], ["⌘Z"],
-                ["⌘ Enter"], ["⌘ P"], ["⌘ ."],
+                ["⌘ Enter"], ["⌘ P"], ["⌥⌘E"], ["⌘ ."],
             ])
         let gmail: [ShortcutGroup] = ShortcutTable.groups(for: .gmail)
         XCTAssertEqual(gmail.flatMap(\.rows).first { $0.label == "Receive mail" }?.keys, ["⌘R"])

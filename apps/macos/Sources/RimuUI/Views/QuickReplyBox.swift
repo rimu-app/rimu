@@ -31,9 +31,10 @@ struct QuickReplyBox: View {
                     Task { await model.replyToLatestInstead(of: press) }
                 }
             }
-            if quick.compose.draft.answersEncrypted {
+            if quick.compose.showsEncryptedOriginalRow {
                 QuickReplyEncryptedOriginalRow(
-                    isIncluded: quick.compose.sendsEncryptedOriginal, isFirst: !quick.isEarlier
+                    isIncluded: quick.compose.sendsEncryptedOriginal, includeTitle: quick.compose.includeOriginalTitle,
+                    isFirst: !quick.isEarlier
                 ) {
                     Task { await quick.toggleEncryptedOriginal() }
                 }
@@ -48,8 +49,8 @@ struct QuickReplyBox: View {
         // The rows sit inside the border (1 pt, 2 pt while the missing
         // attachment warning holds a Send back, as in Figma), so the border
         // can be drawn underneath and popovers from the rows cover it.
-        .padding(quick.compose.attachmentWarning.isRefused ? 2 : 1)
-        .modifier(QuickReplyOutline(warning: quick.compose.attachmentWarning))
+        .padding(QuickReplyOutline.border(of: quick.compose) == nil ? 1 : 2)
+        .modifier(QuickReplyOutline(held: QuickReplyOutline.border(of: quick.compose), effects: quick.compose.heldSendEffects))
         .background(EditorMarker(editor: quick.compose.id))
     }
 
@@ -183,7 +184,12 @@ struct QuickReplyActionsRow: View {
                 let press: QuickReplyPress = quick.press
                 Task { await model.discardQuickReply(press) }
             }
-            if let line = compose.attachmentWarning.line {
+            if let line = compose.bottomEncryptionLine {
+                EncryptionLineView(
+                    line: line, highlighted: compose.encryption.showsHighlight, inset: 8,
+                    onAddKey: { address in Task { await compose.addRecipientKey(for: address, panels: .live) } },
+                    onStopEncrypting: { Task { await quick.toggleEncryption() } })
+            } else if let line = compose.attachmentWarning.line {
                 // The missing attachment line takes the checkbox's place (Figma 530:66821).
                 AttachmentWarningLine(text: line, highlighted: compose.attachmentWarning.showsHighlight, inset: 8)
             } else if quick.showsSignatureCheckbox {

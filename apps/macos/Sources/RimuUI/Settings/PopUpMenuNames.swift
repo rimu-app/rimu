@@ -11,6 +11,7 @@ extension GeneralMenu {
         case .replyEditor: return "Reply and forward in"
         case .signaturePosition: return SignatureText.positionRow
         case .signOutgoing: return OutgoingSigningText.row
+        case .exportPgpKey: return "Export PGP key"
         case .emailFont: return "Email font"
         case .textSize: return "Email text size"
         case .translateTo: return "Translate to"

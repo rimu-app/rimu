@@ -19,7 +19,7 @@ import SwiftUI
 /// closes, so closing never asks; "Discard draft" deletes it at once (the
 /// main window offers undo). Files dropped on the window are attached. A
 /// Send held back by the missing attachment warning shakes the window
-/// (`AttachmentWarningShake`).
+/// (`HeldSendShake`).
 struct ComposeWindow: View {
     /// The draft.
     @Bindable var model: ComposeModel
@@ -160,7 +160,7 @@ struct ComposeWindow: View {
                 center.windowLostKeyboard(model.id)
             }
         }
-        .modifier(AttachmentWarningShake(warning: model.attachmentWarning, handle: windowHandle))
+        .modifier(HeldSendShake(effects: model.heldSendEffects, handle: windowHandle))
         .onChange(of: model.phase) { _, phase in
             switch phase {
             case .sent:
@@ -258,7 +258,9 @@ struct ComposeWindow: View {
                     model.setMarkdown($0)
                 }
                 if leavesOut {
-                    ComposeEncryptedOriginalBar { Task { await model.includeEncryptedOriginal() } }
+                    ComposeEncryptedOriginalBar(title: model.includeOriginalTitle) {
+                        Task { await model.includeEncryptedOriginal() }
+                    }
                 }
                 if hasOriginal {
                     ComposeForwardedOriginal(
@@ -396,7 +398,7 @@ struct ComposeTitleBar: View {
     /// The lights' space, the centred title and the status.
     var body: some View {
         let status: ComposeStatus = ComposeStatus(
-            sendError: model.sendError, saveError: model.saveError, attachmentNotice: model.attachmentNotice,
+            sendError: model.zenEncryptionProblem ?? model.sendError, saveError: model.saveError, attachmentNotice: model.attachmentNotice,
             savedText: model.savedText, isZen: model.isZen)
         HStack(spacing: 12) {
             Color.clear
@@ -426,7 +428,8 @@ struct ComposeTitleBar: View {
 /// (trash: closes the window, the main window offers undo), the "Add
 /// signature" checkbox 8 after them when the sending account has a
 /// signature (`SignatureCheckbox`), or in its place the missing attachment
-/// line (`AttachmentWarningLine`), then the Preview toggle, Zen and Send
+/// line (`AttachmentWarningLine`) or the line about encryption
+/// (`EncryptionLineView`), then the Preview toggle, Zen and Send
 /// ("Send Anyway" or "Schedule Anyway" after the warning held a Send back),
 /// each labelled with its shortcut. A send or save error shows right
 /// aligned 8 before those buttons (Caption, status/danger, one line; Figma
@@ -454,7 +457,12 @@ struct ComposeBottomBar: View {
             IconButton(icon: .trash, title: "Discard Draft", tooltip: "Discard Draft") {
                 Task { await model.discard() }
             }
-            if let line = model.attachmentWarning.line {
+            if let line = model.bottomEncryptionLine {
+                EncryptionLineView(
+                    line: line, highlighted: model.encryption.showsHighlight, inset: 6,
+                    onAddKey: { address in Task { await model.addRecipientKey(for: address, panels: .live) } },
+                    onStopEncrypting: { Task { await model.toggleEncryption() } })
+            } else if let line = model.attachmentWarning.line {
                 AttachmentWarningLine(text: line, highlighted: model.attachmentWarning.showsHighlight, inset: 6)
             } else if model.showsSignatureCheckbox {
                 SignatureCheckbox(isOn: model.addsSignature) { model.setAddsSignature($0) }

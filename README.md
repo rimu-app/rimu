@@ -51,14 +51,13 @@ can afford to have mixed up, or keep a copy of your mail elsewhere.
 - Search as you type, with typos, filters and attachment text, and optionally
   by meaning.
 - Remote images blocked, known trackers removed.
-- OpenPGP and S/MIME: signatures checked, encrypted mail read, outgoing mail
-  signed.
+- OpenPGP and S/MIME: signatures checked, encrypted mail read and written,
+  outgoing mail signed.
 - Calendar invitations answered from the message.
 - Translation on your Mac: no text is sent to a translation service.
 
 ## Future plans
 
-- Sending encrypted mail.
 - An HTML mode for writing, next to Markdown.
 - Editing the original text in replies and forwards. Today it is sent whole or
   left out.

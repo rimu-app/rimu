@@ -5,10 +5,13 @@ import SwiftUI
 /// the context row: 28 high, bg/inset, padding 6/12, 8 apart. Left out: a
 /// lock (text/tertiary), "Encrypted · original left out" (Callout,
 /// text/secondary, filling) and "Include unencrypted" (Callout,
-/// text/accent). Included: "Original included · not encrypted" and "Remove".
+/// text/accent; "Include" in an encrypted answer). Included in an
+/// unencrypted answer: "Original included · not encrypted" and "Remove".
 struct QuickReplyEncryptedOriginalRow: View {
     /// Whether the original is in the draft.
     let isIncluded: Bool
+    /// The title of the link that puts it in.
+    let includeTitle: String
     /// Whether the row is the box's first, which has the box's round corners.
     let isFirst: Bool
     /// Puts the original in, or takes it out.
@@ -25,7 +28,7 @@ struct QuickReplyEncryptedOriginalRow: View {
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(isIncluded ? ForwardedCaption.removeTitle : EncryptedOriginalText.include, action: onToggle)
+            Button(isIncluded ? ForwardedCaption.removeTitle : includeTitle, action: onToggle)
                 .buttonStyle(.plain)
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textAccent)

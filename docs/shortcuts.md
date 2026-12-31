@@ -52,6 +52,7 @@ It uses single keys, which are off while you type:
 | `Cmd+O` | Turn a quick reply into a compose window |
 | `Cmd+P` | Preview, in a compose window |
 | `Cmd+.` | Zen, in a compose window: the text, with little around it |
+| `Option+Cmd+E` | Encrypt the message, or stop that; with a PGP key or S/MIME certificate for the sending address |
 | `Cmd+B`, `Cmd+I`, `Cmd+K` | Bold, italic, link |
 | `←` at the start of To, Cc or Bcc | Select the last recipient; with Shift the ones before it too |
 | `Option+↓`, `Option+↑` | Move the selected recipients to the next or the previous field |

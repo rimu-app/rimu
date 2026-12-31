@@ -430,7 +430,7 @@ public enum RowMenu {
         switch phase {
         case .sending:
             return false
-        case .queued, .scheduled, .waiting, .failed, .unsigned:
+        case .queued, .scheduled, .waiting, .failed, .unsigned, .unencrypted:
             return true
         }
     }

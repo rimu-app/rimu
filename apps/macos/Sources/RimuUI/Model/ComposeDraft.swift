@@ -95,8 +95,11 @@ public struct ComposeDraft: Equatable, Sendable {
     public var addsSignature: Bool?
     /// Whether the message answered or forwarded was encrypted: without
     /// `quoted` its original was left out, with it the original goes out
-    /// unencrypted.
+    /// too, unencrypted unless `encrypts` is on.
     public var answersEncrypted: Bool = false
+    /// Whether the message is encrypted when it is sent: the lock after the
+    /// From address is closed (`ComposeModel+Encryption`).
+    public var encrypts: Bool = false
 
     /// Create a draft.
     ///
@@ -145,6 +148,7 @@ public struct ComposeDraft: Equatable, Sendable {
         quoted = info.quoted
         addsSignature = info.addsSignature
         answersEncrypted = info.answersEncrypted
+        encrypts = info.encrypt
     }
 
     /// A new, empty message from an account, starting with its signature
@@ -216,7 +220,8 @@ public struct ComposeDraft: Equatable, Sendable {
             attachments: attachments.map { $0.file(referencedIn: markdown, quotedHTML: quoted?.html) },
             quoted: quoted,
             addsSignature: addsSignature,
-            answersEncrypted: answersEncrypted
+            answersEncrypted: answersEncrypted,
+            encrypt: encrypts
         )
     }
 

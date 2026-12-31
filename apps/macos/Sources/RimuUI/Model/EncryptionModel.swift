@@ -18,11 +18,50 @@ public struct PgpImportForm: Equatable, Sendable {
     public var canImport: Bool { !passphrase.isEmpty }
 }
 
+/// A half of a PGP key, as the "Export…" menu offers them.
+public enum PgpKeyHalf: CaseIterable, Sendable {
+    /// The public key, for others.
+    case publicKey
+    /// The whole key with its secret half, locked with a passphrase.
+    case privateKey
+
+    /// The menu row's title.
+    public var title: String {
+        switch self {
+        case .publicKey: return "Public Key…"
+        case .privateKey: return "Private Key…"
+        }
+    }
+}
+
+/// The fields of the Export private key dialog (Figma "71 · Sending
+/// encrypted mail", 763:115846), while it is open.
+public struct PgpExportForm: Equatable, Sendable {
+    /// Identifies this opening of the dialog.
+    let id: UUID = UUID()
+    /// The account whose key it is.
+    public let accountID: Int64
+    /// The passphrase the file is locked with, as typed.
+    public var passphrase: String = ""
+    /// The passphrase typed again.
+    public var repeated: String = ""
+
+    /// Whether "Passphrases don’t match" shows: both are typed and differ.
+    public var showsMismatch: Bool { !passphrase.isEmpty && !repeated.isEmpty && !isSame }
+
+    /// Whether Export is enabled: a passphrase, typed the same twice.
+    public var canExport: Bool { !passphrase.isEmpty && isSame }
+
+    /// Whether both are the same bytes: the key is locked with bytes, and an
+    /// accented letter can be typed in two ways that look alike.
+    private var isSame: Bool { ExactText(text: passphrase) == ExactText(text: repeated) }
+}
+
 /// The file panels of the Encryption block, injected so tests need no UI.
 public struct KeyPanels {
     /// Ask for a key file to import; `nil` when cancelled.
     public let chooseFile: @MainActor () async -> URL?
-    /// Ask where to save a public key, suggesting a file name; `nil` when cancelled.
+    /// Ask where to save a key, suggesting a file name; `nil` when cancelled.
     public let chooseSaveLocation: @MainActor (String) async -> URL?
 
     /// Create panels.
@@ -61,6 +100,10 @@ public final class EncryptionModel {
     var awaitsCertificate: Bool = false
     /// The Import PGP key dialog's fields, while it is open.
     public var importForm: PgpImportForm?
+    /// The Export private key dialog's fields, while it is open.
+    public var exportForm: PgpExportForm?
+    /// The file panels of the "Export…" menu and its dialog; tests replace them.
+    @ObservationIgnored var panels: KeyPanels = .live
     /// The account whose key the Remove dialog asks about, while it is open.
     public internal(set) var removalCandidate: Int64?
 
@@ -100,5 +143,13 @@ public enum EncryptionText {
     /// - Returns: "<address>.asc".
     public static func exportName(for email: String) -> String {
         "\(email).asc"
+    }
+
+    /// The file name suggested for an exported private key.
+    ///
+    /// - Parameter email: The account's address.
+    /// - Returns: "<address> private key.asc".
+    public static func privateExportName(for email: String) -> String {
+        "\(email) private key.asc"
     }
 }

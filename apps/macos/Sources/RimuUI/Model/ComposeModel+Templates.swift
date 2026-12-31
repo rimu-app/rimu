@@ -92,7 +92,7 @@ extension ComposeModel {
         case .escape:
             closeTemplatesMenu()
             return .handled
-        case .tab, .send, .toggleZen, .togglePreview:
+        case .tab, .send, .toggleZen, .togglePreview, .toggleEncryption:
             return nil
         }
     }

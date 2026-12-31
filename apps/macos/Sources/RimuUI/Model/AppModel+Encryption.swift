@@ -136,11 +136,12 @@ extension AppModel {
 
     /// Have every open draft (compose windows and the quick replies of the
     /// mailbox tab, the mail tabs and a message window) ask again whether
-    /// it will be signed, after an account's choice or the user's keys
+    /// it will be signed and whose keys it can be encrypted to, after an account's choice or the user's keys
     /// changed.
     func refreshSigningOfOpenDrafts() {
         for draft in openDrafts {
             draft.refreshSigning()
+            draft.refreshEncryption()
         }
     }
 
@@ -156,6 +157,7 @@ extension AppModel {
         for draft in openDrafts {
             draft.accounts = accounts
             draft.refreshSigning()
+            draft.refreshEncryption()
         }
     }
 
@@ -305,7 +307,60 @@ extension AppModel {
         await readUnopenedMailAgain()
     }
 
-    /// "Export Public Key…": ask where to save and write the armored public key.
+    /// A row of the "Export…" menu: save the public key, or open the dialog
+    /// that asks for a passphrase for the private one.
+    ///
+    /// - Parameters:
+    ///   - half: Which half.
+    ///   - accountID: The account.
+    func exportPgpKey(_ half: PgpKeyHalf, of accountID: Int64) {
+        switch half {
+        case .publicKey:
+            let panels: KeyPanels = encryption.panels
+            Task { await exportPublicPgpKey(for: accountID, panels: panels) }
+        case .privateKey:
+            encryption.exportForm = PgpExportForm(accountID: accountID)
+        }
+    }
+
+    /// Close the Export private key dialog (Cancel, Esc).
+    public func cancelPgpExport() {
+        encryption.exportForm = nil
+    }
+
+    /// Export of the Export private key dialog (Return when enabled): ask
+    /// where to save and write the key, locked with the passphrase and
+    /// readable by this user only. The dialog closes once the file is
+    /// written; without a place to save it stays open. Cancel meanwhile
+    /// writes nothing.
+    public func submitPgpExport() async {
+        guard let form = encryption.exportForm, form.canExport,
+            let account = sidebar.accounts.first(where: { $0.id == form.accountID }),
+            let url = await encryption.panels.chooseSaveLocation(EncryptionText.privateExportName(for: account.email)),
+            encryption.exportForm == form
+        else {
+            return
+        }
+        let service: MailService = self.service
+        let accountID: Int64 = form.accountID
+        let passphrase: String = form.passphrase
+        let isWritten: Bool? = try? await Background.run {
+            guard let key = service.exportPgpSecretKey(accountID: accountID, passphrase: passphrase) else {
+                return false
+            }
+            return FileManager.default.createFile(
+                atPath: url.path(percentEncoded: false), contents: Data(key.utf8), attributes: [.posixPermissions: 0o600])
+        }
+        guard isWritten == true else {
+            notice = "Could not save the key"
+            return
+        }
+        if encryption.exportForm?.id == form.id {
+            encryption.exportForm = nil
+        }
+    }
+
+    /// "Public Key…" of the "Export…" menu: ask where to save and write the armored public key.
     ///
     /// - Parameters:
     ///   - accountID: The account.

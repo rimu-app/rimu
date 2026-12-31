@@ -11,6 +11,8 @@ struct QuickReplyChip: View {
     var isSelected: Bool = false
     /// Whether the pointer carries it.
     var isLifted: Bool = false
+    /// Whether the message cannot be encrypted to them (status/danger on status/danger-soft).
+    var lacksKey: Bool = false
     /// Removes it.
     let onRemove: () -> Void
 
@@ -37,7 +39,7 @@ struct QuickReplyChip: View {
         .padding(.bottom, 3)
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .recipientGround(isLifted: isLifted, isSelected: isSelected, radius: Self.radius)
+        .recipientGround(isLifted: isLifted, isSelected: isSelected, lacksKey: lacksKey, radius: Self.radius)
     }
 
     /// The name's colour.
@@ -45,7 +47,7 @@ struct QuickReplyChip: View {
         if isSelected {
             return Palette.textOnAccent
         }
-        return chip.isValid ? Palette.textPrimary : Palette.danger
+        return chip.isValid && !lacksKey ? Palette.textPrimary : Palette.danger
     }
 }
 

@@ -58,10 +58,11 @@ extension View {
     /// - Parameters:
     ///   - isLifted: Whether the pointer carries it.
     ///   - isSelected: Whether it is selected (accent/default).
+    ///   - lacksKey: Whether the message cannot be encrypted to it (status/danger-soft).
     ///   - radius: Its corner radius.
     /// - Returns: The view on its ground.
     @ViewBuilder
-    func recipientGround(isLifted: Bool, isSelected: Bool, radius: CGFloat) -> some View {
+    func recipientGround(isLifted: Bool, isSelected: Bool, lacksKey: Bool = false, radius: CGFloat) -> some View {
         // A continuous corner of more than half the height leaves notches in a border.
         let shape: RoundedRectangle = RoundedRectangle(cornerRadius: radius, style: isLifted ? .circular : .continuous)
         if isLifted {
@@ -70,7 +71,7 @@ extension View {
                 .compositingGroup()
                 .popoverShadow()
         } else {
-            background(isSelected ? Palette.accent : Palette.inset, in: shape)
+            background(isSelected ? Palette.accent : lacksKey ? Palette.dangerSoft : Palette.inset, in: shape)
         }
     }
 

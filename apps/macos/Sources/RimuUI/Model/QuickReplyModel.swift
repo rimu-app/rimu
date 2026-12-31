@@ -414,7 +414,8 @@ public final class QuickReplyModel {
             }
         case .deleteBackward:
             return compose.removeLastChip(in: field)
-        case .compose(.up), .compose(.down), .compose(.send), .compose(.toggleZen), .compose(.togglePreview), .fullEditor:
+        case .compose(.up), .compose(.down), .compose(.send), .compose(.toggleZen), .compose(.togglePreview),
+            .compose(.toggleEncryption), .fullEditor:
             return false
         }
     }
@@ -491,7 +492,8 @@ public final class QuickReplyModel {
     /// as it is between Reply and Reply all and from message to message;
     /// between a reply and a forward it starts over with the account's
     /// choice for the new kind of mail. An encrypted original the user put
-    /// in is left out again, with its files.
+    /// in is left out again, with its files. A closed lock stays closed: an
+    /// answer that was to be encrypted never stops being that by itself.
     ///
     /// - Parameters:
     ///   - info: The core's reply or forward draft.
@@ -523,9 +525,12 @@ public final class QuickReplyModel {
                         for: mode.kind.layout(originalApart: fresh.quoted != nil),
                         adds: startAccount?.signs(mode.kind) ?? false) ?? .none),
                 addsSignature: startAccount?.signs(mode.kind) ?? false))
-        compose.draft = Self.answering(
+        let staysLocked: Bool = compose.draft.encrypts
+        var switched: ComposeDraft = Self.answering(
             fresh, from: compose.draft, attachments: fresh.attachments + own,
             markdown: QuickReplyText.join(user: userText, tail: tail(adding: adds)), addsSignature: adds)
+        switched.encrypts = switched.encrypts || staysLocked
+        compose.draft = switched
     }
 
     /// A draft switched to another mode or message: what the core's draft
@@ -553,6 +558,7 @@ public final class QuickReplyModel {
         draft.forwardOf = fresh.forwardOf
         draft.quoted = fresh.quoted
         draft.answersEncrypted = fresh.answersEncrypted
+        draft.encrypts = fresh.encrypts
         draft.attachments = attachments
         draft.markdown = markdown
         draft.addsSignature = addsSignature
@@ -570,17 +576,32 @@ public final class QuickReplyModel {
     }
 
     /// "Include unencrypted" or "Remove" in the row about an encrypted
-    /// original: the original goes into the draft or out of it, and the
-    /// tail is written again, as the place of the signature may change.
-    /// The text is left alone when the box left its reader meanwhile: a
-    /// compose window may be editing it.
+    /// original: the original goes into the draft or out of it.
     public func toggleEncryptedOriginal() async {
-        let opening: Int = closings
-        if compose.sendsEncryptedOriginal {
-            await compose.removeEncryptedOriginal()
-        } else {
-            await compose.includeEncryptedOriginal()
+        await changeOriginal {
+            if self.compose.sendsEncryptedOriginal {
+                await self.compose.removeEncryptedOriginal()
+            } else {
+                await self.compose.includeEncryptedOriginal()
+            }
         }
+    }
+
+    /// A click on the lock, `⌥⌘E` or "Don’t encrypt" (`ComposeModel.toggleEncryption`),
+    /// which may put the original in or take it out.
+    public func toggleEncryption() async {
+        await changeOriginal { await self.compose.toggleEncryption() }
+    }
+
+    /// Carry out a change that may put the original into the draft or take
+    /// it out, and write the tail again, as the place of the signature may
+    /// change. The text is left alone when the box left its reader
+    /// meanwhile: a compose window may be editing it.
+    ///
+    /// - Parameter change: The change.
+    private func changeOriginal(_ change: () async -> Void) async {
+        let opening: Int = closings
+        await change()
         guard closings == opening else {
             return
         }

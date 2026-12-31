@@ -94,12 +94,27 @@ launch.
 
 ### Signed and encrypted mail
 
-Rimu supports OpenPGP and S/MIME. It checks signatures, opens encrypted mail and
-can sign what you send. It cannot encrypt outgoing mail.
+Rimu supports OpenPGP and S/MIME. It checks signatures, opens encrypted mail,
+and signs and encrypts what you send.
 
 A seal beside the sender marks signed mail. Green means that the signature holds
 and the signer is trusted, grey that nobody vouches for the key, and red that
 the signature does not fit.
+
+When the address you send from has a key or certificate, a lock stands beside it.
+Close the lock to encrypt the message. Everyone in To and Cc needs a key. Rimu
+learns keys from the mail people send you, and you can add one from a file. Rest
+the pointer on the closed lock to see whose keys are used. If somebody has none,
+the message is not sent until you remove them, add their key or open the lock.
+Encrypted mail cannot have Bcc.
+
+The subject is hidden too: others see `[...]`, and so does your own list of sent
+mail unless encrypted mail is searchable.
+
+Mail from an account with a PGP key carries its public key, so that others can
+write to you encrypted. Settings › Accounts makes, imports and exports the key.
+Export the private key as well and keep the file: without the key, mail encrypted
+to it cannot be opened again.
 
 You can make encrypted mail searchable. Its words are then stored unencrypted on
 your Mac.

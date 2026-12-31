@@ -59,6 +59,11 @@ public struct SettingsView: View {
                     }
                 }
                 .overlay {
+                    if let form = model.encryption.exportForm {
+                        ExportPgpKeyDialog(model: model, form: form)
+                    }
+                }
+                .overlay {
                     if model.encryption.removalCandidate != nil {
                         RemovePgpKeyDialog(
                             onCancel: { model.cancelPgpKeyRemoval() },

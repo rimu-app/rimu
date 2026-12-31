@@ -68,6 +68,8 @@ extension AppModel {
             return OutgoingSigningText.choices.map { choice in
                 GeneralMenuRow(title: OutgoingSigningText.title(of: choice), dotIndex: nil, isCurrent: choice == current)
             }
+        case .exportPgpKey:
+            return PgpKeyHalf.allCases.map { GeneralMenuRow(title: $0.title, dotIndex: nil, isCurrent: false) }
         case .emailFont:
             return readingFontMenuRows()
         case .textSize:
@@ -161,6 +163,10 @@ extension AppModel {
             if OutgoingSigningText.choices.indices.contains(index) {
                 let choice: OutgoingSigning? = OutgoingSigningText.choices[index]
                 Task { await setSignOutgoing(for: accountID, choice) }
+            }
+        case .exportPgpKey(let accountID):
+            if PgpKeyHalf.allCases.indices.contains(index) {
+                exportPgpKey(PgpKeyHalf.allCases[index], of: accountID)
             }
         case .emailFont:
             chooseReadingFont(index)

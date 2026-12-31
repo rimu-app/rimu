@@ -84,6 +84,8 @@ public enum GeneralMenu: Hashable, Sendable {
     case signaturePosition(accountID: Int64)
     /// "Sign outgoing mail": Off, With PGP key, With S/MIME certificate.
     case signOutgoing(accountID: Int64)
+    /// "Export…" of the "PGP key" row: Public Key…, Private Key….
+    case exportPgpKey(accountID: Int64)
     /// "Email font": System, New York and the installed families.
     case emailFont
     /// "Email text size": the sizes in points.

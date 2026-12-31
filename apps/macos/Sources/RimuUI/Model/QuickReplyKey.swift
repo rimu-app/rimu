@@ -5,7 +5,7 @@ public enum QuickReplyKey: Equatable, Sendable {
     /// The hardware key code of Backspace.
     static let deleteKeyCode: UInt16 = 51
 
-    /// A compose key (Esc, Up, Down, Return, Tab, `⌘Return`), handled as in compose.
+    /// A compose key (Esc, Up, Down, Return, Tab, `⌘Return`, `⌥⌘E`), handled as in compose.
     case compose(ComposeKey)
     /// `⌘O`: move the reply into the full compose window.
     case fullEditor
@@ -40,7 +40,7 @@ public enum QuickReplyKey: Equatable, Sendable {
             return nil
         }
         switch key {
-        case .escape, .up, .down, .accept, .tab, .send:
+        case .escape, .up, .down, .accept, .tab, .send, .toggleEncryption:
             return .compose(key)
         case .toggleZen, .togglePreview:
             return nil

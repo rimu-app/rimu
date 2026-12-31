@@ -44,10 +44,10 @@ extension ComposeModel {
     }
 
     /// The card's caption (`QuotedRendering.caption`), which ends with "not
-    /// encrypted" for an original that was encrypted; `nil` before it is rendered.
+    /// encrypted" for an original that was encrypted and would go out unencrypted; `nil` before it is rendered.
     public var quotedCaption: String? {
         shownQuotedRendering.map { rendering in
-            sendsEncryptedOriginal ? "\(rendering.caption) · \(EncryptedOriginalText.notEncrypted)" : rendering.caption
+            exposesEncryptedOriginal ? "\(rendering.caption) · \(EncryptedOriginalText.notEncrypted)" : rendering.caption
         }
     }
 

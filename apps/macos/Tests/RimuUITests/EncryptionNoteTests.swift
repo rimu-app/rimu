@@ -110,7 +110,7 @@ final class EncryptionNoteTests: XCTestCase {
     /// The "PGP key" row's links: two to get a key without one, two for the key with one.
     func testKeyRowLinks() {
         XCTAssertEqual(PgpKeyAction.actions(hasKey: false).map(\.title), ["Import…", "Generate"])
-        XCTAssertEqual(PgpKeyAction.actions(hasKey: true).map(\.title), ["Export Public Key…", "Remove…"])
+        XCTAssertEqual(PgpKeyAction.actions(hasKey: true).map(\.title), ["Export…", "Remove…"])
         XCTAssertEqual(Set(PgpKeyAction.allCases.map(\.title)).count, PgpKeyAction.allCases.count)
     }
 }

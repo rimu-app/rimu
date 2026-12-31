@@ -153,6 +153,14 @@ struct PopUpMenuPlacement: Equatable {
             self.maxVisibleRows = nil
             self.peek = 0
             self.width = Metrics.scaled(212)
+        case .exportPgpKey:
+            // Anchored on the "Export…" link: the rows' text starts under
+            // the link's, 6 under it and 140 wide (Figma 763:115609).
+            self.leadingInset = -13
+            self.overlap = -6
+            self.maxVisibleRows = nil
+            self.peek = 0
+            self.width = Metrics.scaled(140)
         case .emailFont:
             // Anchored on the pop-up button: left edges aligned, 8 under it
             // as in Figma 466:54887, eight rows (234 high) then it scrolls.

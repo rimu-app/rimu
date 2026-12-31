@@ -16,6 +16,8 @@ struct ComposeFields: View {
     var body: some View {
         VStack(spacing: 0) {
             fromRow
+                // The lock's popover hangs over the rows below.
+                .zIndex(1)
             RecipientRow(model: model, field: .to, label: "To", focus: focus)
             if model.showsRow(.cc) {
                 RecipientRow(model: model, field: .cc, label: "Cc", focus: focus)
@@ -39,7 +41,8 @@ struct ComposeFields: View {
     /// From: the account's icon, "Name <address>" (the sending address with
     /// its own display name) and a chevron; clicking opens the From menu.
     /// With only one address in all there is no chevron and no menu. A
-    /// draft that will be signed has the signed mark 10 after them.
+    /// draft that will be signed has the signed mark 10 after them, and one
+    /// that can be encrypted the lock 10 after that (`EncryptionLockButton`).
     private var fromRow: some View {
         ComposeRow(label: "From", verticalPadding: 8) {
             HStack(spacing: 10) {
@@ -69,9 +72,13 @@ struct ComposeFields: View {
                 .disabled(!model.canChooseFrom)
                 .accessibilityLabel("From")
                 .menuOpenerAccessibility(isOpen: model.fromMenu != nil)
-                if model.signing != nil {
+                if model.showsSignedMark {
                     SignedMark(size: 14)
                 }
+                EncryptionLockButton(
+                    model: model, size: 14, popoverAlignment: .topLeading,
+                    popoverOffset: CGSize(width: -12, height: Metrics.scaled(14) + 8)
+                ) { Task { await model.toggleEncryption() } }
             }
         }
     }
@@ -103,7 +110,8 @@ struct ComposeRow<Content: View>: View {
         }
         .padding(.vertical, verticalPadding)
         .frame(minHeight: Metrics.scaled(35))
-        .overlay(alignment: .bottom) {
+        // Behind the content: the lock's popover hangs over the line.
+        .background(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
     }

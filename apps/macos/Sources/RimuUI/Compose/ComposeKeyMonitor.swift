@@ -18,6 +18,8 @@ public enum ComposeKey: Equatable, Sendable {
     case toggleZen
     /// `⌘P`: show or hide the preview.
     case togglePreview
+    /// `⌥⌘E`: encrypt the message, or stop that (the lock).
+    case toggleEncryption
 
     /// The compose key for a key press.
     ///
@@ -55,6 +57,9 @@ public enum ComposeKey: Equatable, Sendable {
             return .down
         default:
             // Deliberate fallback: the keyboard is an open set; only the keys above are compose keys.
+            if command, others == [.option], characters?.lowercased() == "e" {
+                return .toggleEncryption
+            }
             guard command, others.isEmpty else {
                 return nil
             }

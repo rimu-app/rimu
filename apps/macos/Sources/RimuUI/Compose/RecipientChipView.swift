@@ -18,6 +18,8 @@ struct RecipientPill: View {
     var isSelected: Bool = false
     /// Whether the pointer carries it.
     var isLifted: Bool = false
+    /// Whether the message cannot be encrypted to them (status/danger on status/danger-soft).
+    var lacksKey: Bool = false
     /// Removes it; `nil` draws no remove button.
     var onRemove: (() -> Void)?
 
@@ -50,7 +52,7 @@ struct RecipientPill: View {
         .padding(.bottom, 2)
         .padding(.leading, 4)
         .padding(.trailing, 8)
-        .recipientGround(isLifted: isLifted, isSelected: isSelected, radius: Self.radius)
+        .recipientGround(isLifted: isLifted, isSelected: isSelected, lacksKey: lacksKey, radius: Self.radius)
     }
 
     /// The label's colour.
@@ -58,7 +60,7 @@ struct RecipientPill: View {
         if isSelected {
             return Palette.textOnAccent
         }
-        return chip.isValid ? Palette.textPrimary : Palette.danger
+        return chip.isValid && !lacksKey ? Palette.textPrimary : Palette.danger
     }
 }
 
@@ -83,14 +85,15 @@ struct RecipientChipView: View {
     var body: some View {
         let isSelected: Bool = interaction.model.selectedRecipients(in: field).contains(index)
         let showsRemove: Bool = hovering && interaction.model.recipientDrag == nil
-        RecipientPill(chip: chip, isSelected: isSelected, onRemove: showsRemove ? onRemove : nil)
+        let lacksKey: Bool = interaction.model.lacksKey(chip)
+        RecipientPill(chip: chip, isSelected: isSelected, lacksKey: lacksKey, onRemove: showsRemove ? onRemove : nil)
             .recipient(
                 interaction, chip: chip, at: index, in: field,
                 buttonWidth: showsRemove ? RecipientPill.removeButtonWidth : 0)
             .onHover { hovering = $0 }
             // The remove button shows only on hover; VoiceOver gets the same action.
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Self.accessibilityLabel(for: chip))
+            .accessibilityLabel(Self.accessibilityLabel(for: chip) + (lacksKey ? ", no key" : ""))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityAction(named: "Remove", onRemove)
             .recipientMoveActions(interaction, at: index, in: field)

@@ -119,7 +119,7 @@ struct ZenComposeView: View {
     }
 
     /// Vim's mode when that is on, "To …", the word count, the attachments when there are any, "Signed"
-    /// when the message will be signed, and the send, leave Zen and preview keys.
+    /// when the message will be signed or "Encrypted" when it will be encrypted, and the send, leave Zen and preview keys.
     private var footer: some View {
         HStack(spacing: 16) {
             if usesVimMode {
@@ -130,7 +130,9 @@ struct ZenComposeView: View {
             if let attachments = model.zenAttachments {
                 Text(attachments)
             }
-            if model.signing != nil {
+            if model.draft.encrypts {
+                Text(OutgoingEncryptionText.encrypted)
+            } else if model.signing != nil {
                 Text(OutgoingSigningText.signed)
             }
             hint(ComposeKey.sendLabel(in: preset), "send")

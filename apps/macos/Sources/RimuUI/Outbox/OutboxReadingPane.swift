@@ -104,10 +104,10 @@ struct OutboxReadingPane: View {
             summary.map { OutboxPresentation.recipientList(people: $0.people, bcc: $0.bcc) }
             ?? entry.recipients.joined(separator: ", ")
         let account: String = model.accountName(entry.accountId) ?? ""
-        // A message that could not be signed was never tried (Figma 626:88311).
-        let unsigned: Bool = entry.error.flatMap(OutboxPresentation.couldNotSignReason) != nil
+        // A message that could not be signed or encrypted was never tried (Figma 626:88311).
+        let untried: Bool = OutboxPresentation.lacksCredentials(entry.error)
         return OutboxPresentation.metaLine(
-            recipients: recipients, account: account, attempts: unsigned ? 0 : entry.attempts,
+            recipients: recipients, account: account, attempts: untried ? 0 : entry.attempts,
             lastAttempt: entry.lastAttempt)
     }
 

@@ -586,8 +586,10 @@ The user writes Markdown. The original message travels beside it as HTML
 (`QuotedOriginal`), because tables and layouts would not survive a conversion to
 Markdown. Its trackers are removed, and its remote images stay.
 
-A reply to an encrypted message leaves out the original and its subject, since
-the reply itself is not encrypted. The user can choose to include them.
+A reply to an encrypted message is encrypted too when everyone it goes to has a
+key. Otherwise it leaves out the original and its subject, and the user can
+choose to include them. A forward always starts that way. Opening the lock on an
+answer takes the original out again in the same step.
 
 The core works out who a reply goes to (`reply/recipients.rs`), so every way to
 reply agrees. Before sending, it looks for words such as "attached" when there
@@ -634,7 +636,7 @@ S/MIME outside macOS.
 
 ## Encrypted mail
 
-Rimu opens OpenPGP and S/MIME mail. It cannot send encrypted mail yet.
+Rimu opens and [sends](#encrypting-outgoing-mail) OpenPGP and S/MIME mail.
 
 Each account can have one OpenPGP key, made in Rimu or imported. S/MIME keys
 stay in the Keychain or on a smart card, which does the decryption step itself.
@@ -658,8 +660,31 @@ sent, after its `Date` is final. If the keys could not be read completely, Rimu
 does not take that for "there is no key" and refuses to queue the message.
 
 A key or certificate must name the sending address. S/MIME signatures are made
-by the system with the key in the Keychain. The public key is not attached to
-sent mail.
+by the system with the key in the Keychain.
+
+All mail from an address with an OpenPGP key carries the public key in an
+`Autocrypt` header, signed or not.
+
+## Encrypting outgoing mail
+
+The writer closes a lock on one message; there is no setting. A message that is
+to be encrypted never goes readable instead, and never to only some of its
+recipients: it stays in the editor or the outbox with the reason.
+
+**The kind** (OpenPGP or S/MIME) is fixed when the message is queued, the keys
+when it is sent. So a key revoked in between is not used. Until then the outbox
+holds the readable message, so it can become a draft again.
+
+**A recipient's key** is one the user added from a file, else the one their
+newest mail announced. S/MIME certificates come from signed mail and must be
+trusted by the Mac. Nothing is looked up on the network.
+
+**Encrypted mail is always signed**, inside the encryption, and always encrypted
+to the sender too. Bcc is refused, because the message shows how many keys it is
+for and which.
+
+**The subject** is `[...]` outside, and the real header fields are inside (RFC
+9788). Copies of drafts on the server are encrypted to the user alone.
 
 ## Bridge
 

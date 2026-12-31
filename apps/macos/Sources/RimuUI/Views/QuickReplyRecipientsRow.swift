@@ -185,7 +185,7 @@ struct QuickReplyRecipientsRow: View {
         let compose: ComposeModel = quick.compose
         return ForEach(Array(compose.chips(in: field).enumerated()), id: \.offset) { index, chip in
             let isSelected: Bool = compose.selectedRecipients(in: field).contains(index)
-            QuickReplyChip(chip: chip, isSelected: isSelected) {
+            QuickReplyChip(chip: chip, isSelected: isSelected, lacksKey: compose.lacksKey(chip)) {
                 compose.removeChip(at: index, in: field)
             }
             .fixedSize()
@@ -218,7 +218,7 @@ struct QuickReplyRecipientsRow: View {
 /// "From" (Callout, text/tertiary), the account icon, the sending address
 /// (Body, truncating in the middle when the row is narrow) and a chevron,
 /// 8 apart, and the signed mark (16 pt) after them when the reply will be
-/// signed. With more than one address it opens the compose From menu (400
+/// signed, then the lock when it can be encrypted (`EncryptionLockButton`). With more than one address it opens the compose From menu (400
 /// wide) under it, right-aligned with the box's right edge, 4 below.
 struct QuickReplyFromControl: View {
     /// The quick reply.
@@ -262,9 +262,14 @@ struct QuickReplyFromControl: View {
             .disabled(!compose.canChooseFrom)
             .accessibilityLabel("From")
             .menuOpenerAccessibility(isOpen: compose.fromMenu != nil)
-            if compose.signing != nil {
+            if compose.showsSignedMark {
                 SignedMark(size: 16)
             }
+            // The popover's right edge is the box's, as the From menu's.
+            EncryptionLockButton(
+                model: compose, size: 16, popoverAlignment: .topTrailing,
+                popoverOffset: CGSize(width: Self.rowTrailingPadding, height: Metrics.scaled(16) + 8)
+            ) { Task { await quick.toggleEncryption() } }
         }
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame = $0 }
         .overlay(alignment: .topTrailing) {

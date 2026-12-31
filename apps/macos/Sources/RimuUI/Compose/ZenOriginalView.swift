@@ -44,7 +44,7 @@ struct ZenOriginalView: View {
                     .accessibilityHidden(true)
                 text(EncryptedOriginalText.leftOut)
                 Spacer(minLength: 0)
-                Button(EncryptedOriginalText.include) {
+                Button(model.includeOriginalTitle) {
                     Task { await model.includeEncryptedOriginal() }
                 }
                 .buttonStyle(.plain)

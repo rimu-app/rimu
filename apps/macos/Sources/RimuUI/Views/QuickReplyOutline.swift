@@ -4,7 +4,8 @@ import SwiftUI
 /// Normally (Figma "Quick reply", State=Focused) a 1 pt accent/default
 /// border and a 3 pt accent ring at 22%. After a Send held back by the
 /// missing attachment warning (Figma 530:67280, dark 530:68202) the border
-/// is 2 pt status/warning for as long as the refusal lasts, and, unless
+/// is 2 pt status/warning for as long as the refusal lasts (status/danger,
+/// with the glow, for a message that cannot be encrypted), and, unless
 /// Reduce Motion was on, the box glows once: a status/warning drop shadow
 /// (blur 14, spread 3, full opacity at its peak) around the card, which
 /// comes in over 0.15 s, holds 0.25 s and fades over 0.6 s. The glow is
@@ -18,8 +19,11 @@ struct QuickReplyOutline: ViewModifier {
     /// The card's corner radius.
     static let radius: CGFloat = 10
 
-    /// The draft's warning.
-    let warning: AttachmentWarning
+    /// The colour of the border and the glow while a Send is held back;
+    /// `nil` when none is.
+    let held: Color?
+    /// Counts the Sends held back with motion: the box glows when it changes.
+    let effects: Int
     /// The glow's strength, 0 (none) to 1 (its peak).
     @State private var glow: Double = 0
     /// The running fade, cancelled when another glow starts.
@@ -30,16 +34,17 @@ struct QuickReplyOutline: ViewModifier {
     /// - Parameter content: The box's rows.
     /// - Returns: The rows with the card, its border and the ring or glow behind them.
     func body(content: Content) -> some View {
-        let refused: Bool = warning.isRefused
+        let refused: Bool = held != nil
+        let heldColor: Color = held ?? Palette.warning
         return content
             .background(
                 RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                     .fill(Palette.surface)
-                    .strokeBorder(refused ? Palette.warning : Palette.accent, lineWidth: refused ? 2 : 1)
+                    .strokeBorder(refused ? heldColor : Palette.accent, lineWidth: refused ? 2 : 1)
             )
             .background {
                 if refused {
-                    QuickReplyGlow(color: Palette.warning, radius: Self.radius, reach: Self.glowReach)
+                    QuickReplyGlow(color: heldColor, radius: Self.radius, reach: Self.glowReach)
                         .padding(-Self.glowReach)
                         .opacity(glow)
                         .allowsHitTesting(false)
@@ -49,7 +54,7 @@ struct QuickReplyOutline: ViewModifier {
                         .padding(-3)
                 }
             }
-            .onChange(of: warning.effects) { _, _ in
+            .onChange(of: effects) { _, _ in
                 pulse()
             }
             .onChange(of: refused) { _, isRefused in
@@ -64,6 +69,19 @@ struct QuickReplyOutline: ViewModifier {
                     glow = 1
                 }
             }
+    }
+
+    /// The border's colour while a Send of a draft is held back.
+    ///
+    /// - Parameter compose: The draft.
+    /// - Returns: status/danger when it cannot be encrypted, status/warning
+    ///   for the missing attachment warning, `nil` when nothing holds it.
+    @MainActor
+    static func border(of compose: ComposeModel) -> Color? {
+        if compose.encryption.isHeld {
+            return Palette.danger
+        }
+        return compose.attachmentWarning.isRefused ? Palette.warning : nil
     }
 
     /// Glow once: in, hold, out (held at its peak in a snapshot run).

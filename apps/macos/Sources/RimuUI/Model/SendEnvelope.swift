@@ -16,6 +16,9 @@ struct SendEnvelope: Equatable, Sendable {
     private let inReplyTo: UInt64?
     /// The message forwarded.
     private let forwardOf: UInt64?
+    /// Whether the lock is closed: a message is never queued with another
+    /// lock than the one shown when Send was pressed.
+    private let encrypts: Bool
 
     /// The envelope of a draft as it is now. Finishing a typed address
     /// (it becomes a chip) does not change it.
@@ -33,6 +36,7 @@ struct SendEnvelope: Equatable, Sendable {
         }
         inReplyTo = draft.inReplyTo
         self.forwardOf = forwardOf ?? draft.forwardOf
+        encrypts = draft.encrypts
     }
 }
 

@@ -26,6 +26,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let encryptionStore: FakeEncryptionStore = FakeEncryptionStore()
     /// Each account's choice to sign outgoing mail and who can sign.
     let outgoingSigningStore: FakeOutgoingSigningStore = FakeOutgoingSigningStore()
+    /// Whose keys there are to encrypt to (see `FakeMailService+OutgoingEncryption.swift`).
+    let outgoingEncryptionStore: FakeOutgoingEncryptionStore = FakeOutgoingEncryptionStore()
     /// Backup files and automatic backups (see `FakeMailService+Backup.swift`).
     let backupStore: FakeBackupStore = FakeBackupStore()
     /// Batches on whole mailboxes (see `FakeMailService+Batches.swift`).

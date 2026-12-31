@@ -5,8 +5,11 @@ import SwiftUI
 /// drawn as the encryption note of a message is, 40 high, bg/window, radius
 /// 8, padding 6/6/6/12, 4 apart. A 14 pt lock (text/tertiary), a 4 pt gap,
 /// "Encrypted · original left out" (Callout, text/secondary), flexible
-/// space, then "Include unencrypted" as a ghost button.
+/// space, then "Include unencrypted" ("Include" in an encrypted answer) as
+/// a ghost button.
 struct ComposeEncryptedOriginalBar: View {
+    /// The link's title (`ComposeModel.includeOriginalTitle`).
+    let title: String
     /// Puts the original into the draft.
     let onInclude: () -> Void
 
@@ -24,7 +27,7 @@ struct ComposeEncryptedOriginalBar: View {
                 .frame(height: Metrics.scaled(16))
                 .layoutPriority(1)
             Spacer(minLength: 0)
-            RemoteContentLink(title: EncryptedOriginalText.include, action: onInclude)
+            RemoteContentLink(title: title, action: onInclude)
         }
         .padding(.top, 6)
         .padding(.trailing, 6)
