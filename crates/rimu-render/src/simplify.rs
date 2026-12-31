@@ -62,7 +62,7 @@ const CELL_CLASS: &str = "rimu-cell";
 const HEADING_CLASS: &str = "rimu-h";
 
 /// The class of text the sender made bold.
-const BOLD_CLASS: &str = "rimu-b";
+pub(crate) const BOLD_CLASS: &str = "rimu-b";
 
 /// Elements that never have a closing tag.
 const VOID_ELEMENTS: &[&str] =
@@ -138,7 +138,7 @@ impl Element {
     /// Adds a class after the element's own classes.
     ///
     /// Input: the class. The `class` attribute is created when missing.
-    fn add_class(&mut self, class: &str) {
+    pub(crate) fn add_class(&mut self, class: &str) {
         match self.attributes.iter_mut().find(|(key, _)| key == "class") {
             Some((_, value)) if value.split_ascii_whitespace().any(|own| own == class) => {}
             Some((_, value)) if value.trim().is_empty() => *value = class.to_string(),
@@ -377,7 +377,7 @@ fn block_end(after_open: &str) -> usize {
 
 /// The declarations of a style: lower-case property and value, the value
 /// without `!important`.
-fn declarations(style: &str) -> Vec<(String, String)> {
+pub(crate) fn declarations(style: &str) -> Vec<(String, String)> {
     style
         .split(';')
         .filter_map(|declaration| declaration.split_once(':'))
@@ -821,7 +821,7 @@ fn tidy_breaks(nodes: Vec<Node>) -> Vec<Node> {
 ///
 /// Inputs: the nodes and the text to add to. Attribute values are escaped
 /// the way [`attributes_of`] reads them back.
-fn write_nodes(nodes: &[Node], out: &mut String) {
+pub(crate) fn write_nodes(nodes: &[Node], out: &mut String) {
     for node in nodes {
         match node {
             Node::Text(text) | Node::Placeholder(text) => out.push_str(text),

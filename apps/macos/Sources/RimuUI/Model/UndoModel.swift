@@ -66,6 +66,9 @@ public struct UndoOffer: Equatable, Sendable {
         /// so, without "Undo", and offers "Show in Finder" for the files;
         /// like `done` it never enters the history.
         case savedFiles([URL])
+        /// Mail was copied to the clipboard ("Copy as Markdown"): the bar says
+        /// so and offers nothing; like `done` it never enters the history.
+        case copied
         /// A sender address was removed from an account (Settings › Accounts);
         /// undone by bringing it back as it was stored.
         case senderAddress(accountID: Int64, removed: SenderAddressInfo)
@@ -127,7 +130,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .send, .unsubscribeEmail, .inviteAnswer, .deletedForGood:
             return true
         case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
-            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
+            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .copied, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return false
         }
     }
@@ -139,7 +142,7 @@ public struct UndoOffer: Equatable, Sendable {
             return id
         case .move, .flag, .markedAllRead, .deletedForGood, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
-            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
+            .savedFiles, .copied, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return nil
         }
     }
@@ -152,7 +155,7 @@ public struct UndoOffer: Equatable, Sendable {
             return true
         case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
-            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
+            .savedFiles, .copied, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return false
         }
     }
@@ -164,7 +167,7 @@ public struct UndoOffer: Equatable, Sendable {
             return true
         case .unsubscribeEmail, .inviteAnswer, .deletedForGood, .move, .flag, .markedAllRead, .remoteSender, .senderBlock,
             .senderAddress, .outgoingCancelled, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
-            .snooze, .unsnooze, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
+            .snooze, .unsnooze, .done, .savedFiles, .copied, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return false
         }
     }
@@ -175,7 +178,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
         case .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
+            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .copied,
             .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return nil
         }
@@ -385,7 +388,7 @@ public final class UndoModel {
         }
     }
 
-    /// Show a bar that only says something was done (`Kind.done`, `Kind.savedFiles`): it
+    /// Show a bar that only says something was done (`Kind.done`, `Kind.savedFiles`, `Kind.copied`): it
     /// replaces any earlier bar, goes after the usual time, and is not
     /// added to the history, so `z` / `⌘Z` never reach it.
     ///
@@ -487,7 +490,7 @@ public final class UndoModel {
                 return template.files.map(\.key)
             case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
                 .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
-                .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
+                .scheduledSend, .done, .savedFiles, .copied, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
                 return []
             }
         }

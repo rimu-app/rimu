@@ -387,9 +387,19 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         XCTAssertEqual(model.palette.results.first?.title, "Archive")
         model.palette.query = "mau"
         XCTAssertEqual(model.palette.results.first?.title, "Mark as Unread")
+        XCTAssertTrue(model.palette.entries.contains { $0.action == .command(.openCommandPalette) })
+        model.palette.query = "command pal"
+        XCTAssertFalse(
+            model.palette.results.contains { $0.action == .command(.openCommandPalette) }, "the open palette is no answer")
         model.palette.query = "zzq"
         XCTAssertTrue(model.palette.results.isEmpty)
         XCTAssertNil(PaletteMatcher.score("ab", in: "ba"))
+        // A word that starts with the query counts wherever it stands in the title.
+        XCTAssertEqual(
+            PaletteMatcher.score("markd", in: "Copy Message as Markdown"),
+            PaletteMatcher.score("markd", in: "Copy Conversation as Markdown"))
+        XCTAssertGreaterThan(
+            PaletteMatcher.score("markd", in: "Copy Message as Markdown") ?? 0, PaletteMatcher.score("markd", in: "Mark as Unread") ?? 0)
         XCTAssertGreaterThan(PaletteMatcher.score("tr", in: "Trash") ?? 0, PaletteMatcher.score("tr", in: "Go to Starred") ?? 0)
 
         model.palette.query = "arch"

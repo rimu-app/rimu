@@ -130,7 +130,7 @@ impl TranslationState {
     ///
     /// Inputs: two language codes, the texts and whether they are HTML
     /// fragments. Returns one translation for each text, in order.
-    fn translate(&self, from: &str, to: &str, texts: &[&str], markup: Markup) -> Result<Vec<String>> {
+    pub(crate) fn translate(&self, from: &str, to: &str, texts: &[&str], markup: Markup) -> Result<Vec<String>> {
         let html = match markup {
             Markup::Html => true,
             Markup::Plain => false,
@@ -287,7 +287,7 @@ impl Rimu {
 
     /// Use a given translator instead of the engine, for tests.
     #[cfg(test)]
-    fn set_translator(&self, translator: Arc<dyn TextTranslator>) {
+    pub(crate) fn set_translator(&self, translator: Arc<dyn TextTranslator>) {
         *self.translation.translator.lock().unwrap() = Some(translator);
     }
 }

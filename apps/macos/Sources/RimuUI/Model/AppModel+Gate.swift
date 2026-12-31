@@ -24,7 +24,8 @@ extension AppModel {
             .focusSearch, .clearSearch, .undo, .reply, .replyAll, .forward, .nextInThread, .previousInThread,
             .lastInThread, .firstInThread, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print,
-            .printConversation, .saveSearch, .saveMessage, .saveAllAttachments, .showHeaders, .showRawMessage,
+            .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch, .saveMessage, .saveAllAttachments, .showHeaders, .showRawMessage,
             .filterUnread, .filterStarred, .filterAttachments, .findInMessage, .findNextMatch, .findPreviousMatch,
             .openCommandPalette:
             return false
@@ -91,19 +92,20 @@ extension AppModel {
 
     /// Whether the menu bar, its submenus and key equivalents may give a
     /// command: not about mail behind a compose window, nor behind a menu,
-    /// picker or popover of the main window. Those take the keys
-    /// (`suspendsWindowShortcuts`), and a key equivalent is a key too.
+    /// picker or popover of the main window or a message's "More" menu. Those
+    /// take the keys (`suspendsWindowShortcuts`), and a key equivalent is a key too.
     ///
     /// - Parameter command: The command.
     /// - Returns: `false` when it must not run.
     func menuAccepts(_ command: MailCommand) -> Bool {
-        guard accepts(command), !isBehindComposeWindow(command) else {
+        guard accepts(command), !isBehindComposeWindow(command), !isForMailBehindSource(command) else {
             return false
         }
-        if Self.needsNoMail(command) || command == .openCommandPalette || messageWindows.focused != nil
-            || sources.focused != nil
-        {
+        if Self.needsNoMail(command) || command == .openCommandPalette || sources.focused != nil {
             return true
+        }
+        if let window = messageWindows.focused {
+            return !hasMessageMenu(in: .message(window.id))
         }
         return !WindowOverlay.allCases.contains { $0.isOpen(in: self) }
     }

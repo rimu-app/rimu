@@ -84,6 +84,9 @@ struct MessageWebView: NSViewRepresentable {
     /// (`nil` when there is none); `nil` installs no hover reporting (the
     /// compose preview).
     var onLinkHover: (@MainActor (String?) -> Void)?
+    /// Receives the places of the folded quotes that are open, each time one
+    /// is opened or closed; `nil` while they are as the document has them.
+    var onOpenQuotes: (@MainActor ([Int]?) -> Void)?
     /// The find bar the message's words are found from; `nil` where there is none.
     var find: FindInMessageModel?
     /// Opens and saves images chosen from the context menu.
@@ -165,6 +168,7 @@ struct MessageWebView: NSViewRepresentable {
         // The kit's web view is lent from one message to the next, so the label is set each time.
         webView.setAccessibilityLabel(Self.accessibilityLabel)
         coordinator.onContentHeight = onContentHeight
+        coordinator.onOpenQuotes = onOpenQuotes
         coordinator.linkHover?.onLinkHover = onLinkHover
         coordinator.find = find
         webView.passesScrollToParent = onContentHeight != nil
@@ -363,8 +367,10 @@ struct MessageWebView: NSViewRepresentable {
         var linkHover: LinkHoverMessageHandler?
         /// The quote toggle script's handler.
         var quoteToggle: QuoteToggleMessageHandler? {
-            didSet { quoteToggle?.onToggle = { [weak self] change in self?.quoteToggled(change: change) } }
+            didSet { quoteToggle?.onToggle = { [weak self] report in self?.quoteToggled(report) } }
         }
+        /// Receives the places of the quotes that are open.
+        var onOpenQuotes: (@MainActor ([Int]?) -> Void)?
         /// The find bar this body's words are found from, if any.
         weak var find: FindInMessageModel?
         /// The current match, to be scrolled to again once the view has its
@@ -497,6 +503,8 @@ struct MessageWebView: NSViewRepresentable {
             webView = nil
             quoteToggle?.onToggle = nil
             quoteToggle = nil
+            onOpenQuotes?(nil)
+            onOpenQuotes = nil
             linkHover = nil
         }
 
@@ -527,6 +535,7 @@ struct MessageWebView: NSViewRepresentable {
             }
             finished = false
             loaded = (messageID, document, darkenedPane)
+            onOpenQuotes?(nil)
             if MessageWebViewPool.mayReachTheNetwork(document) {
                 allowedRemoteContent = true
             }
@@ -563,12 +572,38 @@ struct MessageWebView: NSViewRepresentable {
             }
             if finishing {
                 // Shown early (`outOfPatience`): what arrived since may have changed its height.
+                finishLateLoad()
+                return
+            }
+            finishLoad()
+        }
+
+        /// Take the finish of a load that was treated as finished early. When
+        /// nothing of the document had arrived by then, the darkening ran in
+        /// the page before it, so it runs now; then the body is measured again.
+        private func finishLateLoad() {
+            guard let pane = loaded?.darkenedPane, let webView else {
                 if finished {
                     requestMeasurement()
                 }
                 return
             }
-            finishLoad()
+            let generation: Int = self.generation
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, self.generation == generation, let webView else {
+                    return
+                }
+                let summary: DarkenScript.Summary? = await DarkenScript.runIfMissing(in: webView, pane: pane)
+                guard self.generation == generation else {
+                    return
+                }
+                if self.finished {
+                    self.requestMeasurement()
+                }
+                if let candidates = summary?.candidates, !candidates.isEmpty {
+                    self.lift(candidates, generation: generation)
+                }
+            }
         }
 
         /// Do what follows the end of a load: darken the document when it is
@@ -750,17 +785,21 @@ struct MessageWebView: NSViewRepresentable {
             }
         }
 
-        /// Take a folded quote's opening or closing: give a fitted view its
-        /// new height from the change the script reported, or measure it
-        /// again when the change is not known or no measurement stands.
+        /// Take a folded quote's opening or closing: tell which quotes are
+        /// open, and give a fitted view its new height from the change the
+        /// script reported, or measure it again when the change is not known
+        /// or no measurement stands.
         ///
-        /// - Parameter change: How much taller the document became, in CSS
-        ///   pixels; `nil` when the script could not tell.
-        private func quoteToggled(change: Double?) {
+        /// - Parameter report: What the script reported.
+        private func quoteToggled(_ report: QuoteToggleScript.Report) {
+            if finished {
+                // Before that the report can be about the document shown before.
+                onOpenQuotes?(report.openQuotes)
+            }
             guard let onContentHeight, let webView else {
                 return
             }
-            guard finished, !needsMeasure, let change, let measuredHeight,
+            guard finished, !needsMeasure, let change = report.change, let measuredHeight,
                 let height = QuoteToggleScript.height(after: measuredHeight, change: change, pageZoom: webView.pageZoom)
             else {
                 requestMeasurement()

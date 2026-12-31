@@ -94,11 +94,25 @@ extension AppModel {
     }
 
     /// Whether a message window's shortcuts are off: while its confirmation
-    /// is open, recipients of a reply are dragged, or something is about to come in front of it.
+    /// or a message's "More" menu is open, recipients of a reply are dragged, or something is about to come in front of it.
     ///
     /// - Parameter window: The window.
     /// - Returns: `true` when its keys act on nothing.
     func suspendsShortcuts(in window: MailWindow) -> Bool {
-        deletionRequest(in: window) != nil || isDraggingRecipients || isAboutToBeCovered(window)
+        deletionRequest(in: window) != nil || hasMessageMenu(in: window) || isDraggingRecipients
+            || isAboutToBeCovered(window)
+    }
+
+    /// Whether a message's "More" menu is open in a message window.
+    ///
+    /// - Parameter window: The window.
+    /// - Returns: `false` for the main window, whose menus are `WindowOverlay`s.
+    func hasMessageMenu(in window: MailWindow) -> Bool {
+        switch window {
+        case .main:
+            return false
+        case .message(let id):
+            return messageWindows.window(for: id)?.reader.messageMenu != nil
+        }
     }
 }

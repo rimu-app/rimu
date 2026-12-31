@@ -63,7 +63,8 @@ extension AppModel {
             return true
         case .next, .previous, .snooze, .move, .label, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply,
             .replyAll, .forward, .openCommandPalette, .addAccount, .closeTab, .goToInbox, .showActivity, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch,
             .filterAttachments, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage,
             .findNextMatch, .findPreviousMatch:
             return false
@@ -83,7 +84,8 @@ extension AppModel {
         case .next, .previous, .move, .label, .focusSearch, .clearSearch, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch, .filterUnread,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch, .filterUnread,
             .filterStarred, .filterAttachments, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
             return .none
@@ -117,7 +119,8 @@ extension AppModel {
         case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead,
             .toggleRead, .clearSearch, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
             .firstInThread, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveMessage, .showHeaders,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveMessage, .showHeaders,
             .showRawMessage, .saveAllAttachments, .filterUnread, .filterStarred, .filterAttachments, .findInMessage,
             .findNextMatch, .findPreviousMatch:
             return .always
@@ -164,7 +167,8 @@ extension AppModel {
             return stepNeedsMoreRows(command) ? .cursor : nil
         case .previous, .focusSearch, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread,
             .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .showActivity,
-            .toggleSelection, .extendSelectionUp, .print, .printConversation, .saveSearch, .saveMessage, .showHeaders,
+            .toggleSelection, .extendSelectionUp, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch, .saveMessage, .showHeaders,
             .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch, .openConversation:
             return nil
         }
@@ -242,6 +246,7 @@ extension AppModel {
         case .closeTab, .openConversation, .previous, .focusSearch, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewWindow, .showActivity, .toggleSelection, .extendSelectionUp, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown,
             .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage,
             .findNextMatch, .findPreviousMatch:
             return true
@@ -347,7 +352,8 @@ extension AppModel {
     /// - Returns: `true` for one that finds nothing to do while they are read.
     private static func needsMessages(_ command: MailCommand) -> Bool {
         switch command {
-        case .nextInThread, .previousInThread, .lastInThread, .firstInThread, .print, .printConversation, .saveMessage,
+        case .nextInThread, .previousInThread, .lastInThread, .firstInThread, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveMessage,
             .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage:
             return true
         case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead,

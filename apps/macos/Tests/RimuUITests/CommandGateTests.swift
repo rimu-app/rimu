@@ -84,6 +84,14 @@ final class CommandGateTests: XCTestCase {
             ("startEmptyingTrash", true, { await model.startEmptyingTrash(.mailboxes([12])).value }),
             ("startUndoFromBar", false, { await model.startUndoFromBar().value }),
             ("startReplying", false, { await model.startReplying(to: 7, in: nil).value }),
+            ("startMessageMenu", false, {
+                let reader: ReaderModel = shown()
+                reader.messageMenu = reader.state.messages.last.map {
+                    MessageMenuState(messageID: $0.id, entries: MessageMenu.entries(messageCount: 1))
+                }
+                await model.startMessageMenu(.showHeaders, in: reader).value
+                reader.closeMessageMenu()
+            }),
             ("startAnswering", false, { await model.startAnswering(.accepted, for: row, in: shown()).value }),
             ("startUnsubscribing", false, { await model.startUnsubscribing(from: row, in: shown()).value }),
             ("startOutgoingLink", false, { await model.startOutgoingLink(.undo, for: 60).value }),
@@ -332,7 +340,7 @@ final class CommandGateTests: XCTestCase {
         "startChoice", "startPaletteEntry", "startEmptyingTrash", "startRowMenu", "openRowMenu", "openFolderMenu",
         "openSavedSearchMenu", "openSmartMailboxMenu", "startRowAccessibilityAction", "startUndoFromBar",
         "startRetryingError", "startUnsubscribing", "startAnswering", "startOutgoingLink", "startStatusLink",
-        "startReplying", "beginSavingSearch", "toggleSortMenu", "openSelectedResultInTab", "pressNewFolder", "moveLabel",
+        "startReplying", "startMessageMenu", "beginSavingSearch", "toggleSortMenu", "openSelectedResultInTab", "pressNewFolder", "moveLabel",
         "dragLabel", "dropLabel",
     ]
 
@@ -378,7 +386,7 @@ final class CommandGateTests: XCTestCase {
             "accountIndex", "accountName", "canManageFolders", "canPerform", "currentTitle", "isDraft", "isMessageFile",
             "isSmartRowSelected", "labelChips", "loadLabels", "loadTrashContents", "outboxPhase", "outgoingImageLoader", "outgoingMessage",
             "outgoingSender", "outgoingStatus", "remoteContent", "rowAccessibilityActions", "smartRowCount",
-            "translatedSubject", "translation", "translationNote", "unavailableReason",
+            "subjectInPlaceOfRow", "translation", "translationNote", "unavailableReason",
         ],
     ]
 

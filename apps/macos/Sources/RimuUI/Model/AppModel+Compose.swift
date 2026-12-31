@@ -51,7 +51,11 @@ extension AppModel {
             return opensText ? startOpeningEditor { startUndo() } : startUndo()
         }
         guard Self.opensEditor(command) else {
-            return startInOrder(as: command) { [self] order, turn in begin(command, in: reader, order: order, as: turn) }
+            // What is copied by hand from now on is newer, also while the command waits.
+            let copy: MarkdownCopyRequest? = command.copiesMarkdown ? requestMarkdownCopy() : nil
+            return startInOrder(as: command) { [self] order, turn in
+                MarkdownCopyRequest.$given.withValue(copy) { begin(command, in: reader, order: order, as: turn) }
+            }
         }
         return startOpeningEditor {
             let editor: UUID? = EditorsAhead.asked
@@ -159,7 +163,8 @@ extension AppModel {
             .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
             .firstInThread, .openCommandPalette, .addAccount,
             .openConversation, .showActivity, .toggleSelection, .extendSelectionUp,
-            .print, .printConversation, .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+            .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
             break
         }

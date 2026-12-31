@@ -180,6 +180,14 @@ pub fn inline_part(raw: &[u8], content_id: &str) -> Option<InlinePart> {
     })
 }
 
+/// What tells the bytes of an inline image from those of others.
+///
+/// Inputs: as for [`inline_part`]. Returns a digest, or `None` if no part
+/// matches.
+pub fn inline_part_digest(raw: &[u8], content_id: &str) -> Option<String> {
+    inline_part(raw, content_id).map(|part| blake3::hash(&part.data).to_hex().to_string())
+}
+
 /// Recognise an image by the signature at the start of its bytes.
 ///
 /// Input: the decoded bytes of a part. Some mail programs send an inline

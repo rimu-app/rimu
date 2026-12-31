@@ -12,6 +12,7 @@ mod backup;
 mod batches;
 mod blocked_senders;
 mod compose;
+mod copied_markdown;
 mod draft_versions;
 mod encrypted_mail;
 mod encrypted_original;
@@ -66,6 +67,7 @@ pub use actions::DEFAULT_UNDO_WINDOW;
 pub use attachment_mention::{attachment_mention, own_markdown};
 pub use backup::{recover, ImportReport};
 pub use compose::{Draft, ExpectedSender};
+pub use copied_markdown::{CopiedMarkdown, CopiedMessage, CopyScope, MessageTranslator, ShownMessage};
 pub use encrypted_mail::{
     generate_pgp_key, import_pgp_key, pgp_key_names_mailbox, CredentialLookup, EncryptionKind, EncryptionStatus,
     OwnPgpKey, OwnSmimeCertificate, SharedSmimeIdentity,
@@ -90,7 +92,7 @@ pub use rimu_mime::HeaderField;
 pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
 /// How much of the sender's design a rendered message keeps.
-pub use rimu_render::Layout;
+pub use rimu_render::{Layout, OpenQuotes};
 pub use rimu_store::OutgoingSigning;
 /// What the list says in place of the first words of an encrypted message
 /// it holds nothing of.

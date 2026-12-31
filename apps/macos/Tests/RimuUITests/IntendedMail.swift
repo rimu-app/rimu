@@ -250,7 +250,8 @@ struct IntendedMail {
             gone.subtract(removedLast)
             removedLast = []
         case .label, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch, .sync, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .addAccount,
-            .openInNewWindow, .openConversation, .showActivity, .print, .printConversation, .saveMessage, .showHeaders,
+            .openInNewWindow, .openConversation, .showActivity, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveMessage, .showHeaders,
             .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
             // Nothing else is chosen by it. The account has no labels.
             break

@@ -18,6 +18,7 @@ extension ReaderModel {
         remoteContentPopover = nil
         unsubscribePopover = nil
         translationMenu = nil
+        messageMenu = nil
     }
 
     /// Close the Change menu (Esc, a click outside it, a chosen row).

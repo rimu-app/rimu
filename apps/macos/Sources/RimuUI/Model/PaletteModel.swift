@@ -76,8 +76,10 @@ public final class PaletteModel {
     public init() {}
 
     /// The entries matching the query, best first (all in order when empty).
+    /// The palette's own command is no answer to a query: it is open.
     public var results: [PaletteEntry] {
-        PaletteMatcher.rank(entries, query: query)
+        let isAsked: Bool = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        return PaletteMatcher.rank(entries.filter { !isAsked || $0.action != .command(.openCommandPalette) }, query: query)
     }
 
     /// The highlighted entry.
@@ -173,18 +175,32 @@ public enum PaletteMatcher {
     /// - Parameters:
     ///   - query: The filter (spaces ignored).
     ///   - title: The entry's title.
-    /// - Returns: The score; higher is better.
+    /// - Returns: The score, from the place in the title where the query
+    ///   matches best; higher is better.
     public static func score(_ query: String, in title: String) -> Int? {
         let needle: [Character] = Array(query.lowercased().filter { !$0.isWhitespace })
-        guard !needle.isEmpty else {
+        guard let first = needle.first else {
             return 0
         }
         let haystack: [Character] = Array(title.lowercased())
-        var score: Int = title.lowercased().hasPrefix(query.lowercased()) ? 40 : 0
+        let starts: [Int] = haystack.indices.filter { haystack[$0] == first }
+        let best: Int? = starts.compactMap { score(needle, in: haystack, from: $0) }.max()
+        return best.map { $0 + (title.lowercased().hasPrefix(query.lowercased()) ? 40 : 0) }
+    }
+
+    /// Score the letters of a query from a place in a title on.
+    ///
+    /// - Parameters:
+    ///   - needle: The query's letters.
+    ///   - haystack: The title's characters, lower-case.
+    ///   - start: Where the first letter stands.
+    /// - Returns: The score, or `nil` when the letters do not follow in order.
+    private static func score(_ needle: [Character], in haystack: [Character], from start: Int) -> Int? {
+        var score: Int = 0
         var position: Int = 0
         var previous: Int = -2
-        for letter in needle {
-            guard let found = haystack[position...].firstIndex(of: letter) else {
+        for (index, letter) in needle.enumerated() {
+            guard let found = haystack[(index == 0 ? start : position)...].firstIndex(of: letter) else {
                 return nil
             }
             let atWordStart: Bool = found == 0 || !haystack[found - 1].isLetter

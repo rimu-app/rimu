@@ -126,7 +126,10 @@ final class MessageFileTests: XCTestCase {
         }
         XCTAssertEqual(service.calls, callsBefore, "nothing reached the core")
         XCTAssertEqual(model.messageWindows.windows.count, 1, "the window stays")
-        for command: MailCommand in [.reply, .replyAll, .forward, .print, .saveMessage, .showHeaders, .showRawMessage] {
+        for command: MailCommand in [
+            .reply, .replyAll, .forward, .print, .copyMessageMarkdown, .copyConversationMarkdown, .saveMessage, .showHeaders,
+            .showRawMessage,
+        ] {
             XCTAssertTrue(AppModel.runsOnMessageFile(command))
             XCTAssertNotEqual(model.unavailableReason(command), AppModel.noMailboxForActions, "\(command)")
         }

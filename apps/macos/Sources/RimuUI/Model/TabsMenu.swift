@@ -121,6 +121,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
     case translationMenu
     /// The "Change" menu of the reader's invitation card.
     case inviteMenu
+    /// The "More" menu of a message in the reader or in the mail tab in front.
+    case messageMenu
     /// The "Delete the folder …?" confirmation over the dimmed window.
     case folderDeleteDialog
     /// The confirmation before mail is deleted for good, asked in the main window.
@@ -159,6 +161,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
             return model.reader.translationMenu != nil
         case .inviteMenu:
             return model.reader.inviteMenu != nil
+        case .messageMenu:
+            return Self.readers(of: model).contains { $0.messageMenu != nil }
         case .folderDeleteDialog:
             return model.folderDelete != nil
         case .deletionDialog:
@@ -168,13 +172,22 @@ public enum WindowOverlay: CaseIterable, Sendable {
         }
     }
 
+    /// The conversations the main window can show: the mailbox tab's and the mail tab's in front.
+    ///
+    /// - Parameter model: The app model.
+    /// - Returns: Their readers.
+    @MainActor
+    private static func readers(of model: AppModel) -> [ReaderModel] {
+        [model.reader] + (model.tabs.active.map { [$0.reader] } ?? [])
+    }
+
     /// Whether it is a question, which only its own answer or its window's closing ends.
     var isQuestion: Bool {
         switch self {
         case .folderDeleteDialog, .deletionDialog, .quitDialog:
             return true
         case .palette, .tabsMenu, .movePicker, .sortMenu, .rowMenu, .snoozePicker, .trackersPopover, .whyPopover,
-            .remoteContentPopover, .unsubscribePopover, .translationMenu, .inviteMenu:
+            .remoteContentPopover, .unsubscribePopover, .translationMenu, .inviteMenu, .messageMenu:
             return false
         }
     }
@@ -212,6 +225,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
             model.reader.closeTranslationMenu()
         case .inviteMenu:
             model.reader.closeInviteMenu()
+        case .messageMenu:
+            Self.readers(of: model).forEach { $0.closeMessageMenu() }
         case .folderDeleteDialog:
             model.cancelFolderDelete()
         case .deletionDialog:

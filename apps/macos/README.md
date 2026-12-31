@@ -48,7 +48,7 @@ exchanged. This comes from the mail on your Mac; nothing is looked up.
 
 Rimu can translate a message on your Mac, with a language model you download
 once. Attachments open in Quick Look, except files that can run code: those can
-only be saved.
+only be saved. A message or a whole conversation can be copied as Markdown.
 
 ### Search
 

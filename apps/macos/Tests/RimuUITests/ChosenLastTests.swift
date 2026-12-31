@@ -87,7 +87,7 @@ final class ChosenLastTests: XCTestCase {
     func testCommandsAreAboutWhatWasOpen() async throws {
         for isTab in [false, true] {
             for command in [
-                MailCommand.print, .printConversation, .saveMessage, .saveAllAttachments, .showHeaders, .showRawMessage,
+                MailCommand.print, .printConversation, .copyMessageMarkdown, .copyConversationMarkdown, .saveMessage, .saveAllAttachments, .showHeaders, .showRawMessage,
                 .findInMessage,
             ] {
                 let name: String = "\(command), tab: \(isTab)"
@@ -117,6 +117,8 @@ final class ChosenLastTests: XCTestCase {
                 switch command {
                 case .print, .printConversation:
                     XCTAssertEqual(desk.printed, [[7]], name)
+                case .copyMessageMarkdown, .copyConversationMarkdown:
+                    XCTAssertEqual(service.copiedMarkdownStore.calls.map(\.scope), [.message(messageId: 7)], name)
                 case .saveMessage:
                     XCTAssertEqual(desk.saved.count, 1, name)
                     XCTAssertEqual(desk.saved.first?.contains("7"), true, "\(desk.saved) \(name)")

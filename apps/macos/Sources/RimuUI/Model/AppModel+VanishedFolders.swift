@@ -209,7 +209,7 @@ extension UndoOffer {
         case .ruleRemoved(let removed):
             return removed.rule.actions.contains { $0.mailboxId.map(vanished.contains) == true }
         case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
-            .scheduledSend, .done, .savedFiles, .templateRemoved, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved,
+            .scheduledSend, .done, .savedFiles, .copied, .templateRemoved, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved,
             .savedSearchRemoved, .labelsSorted:
             return false
         }

@@ -11,8 +11,8 @@ import WebKit
 /// content world of its own, in the main frame only, and its handler is
 /// registered in that world alone. It notes the document's height when a
 /// quote's button is pressed and, once the quote has opened or closed,
-/// posts one number: how much taller the document became, in CSS pixels
-/// (negative when it became shorter). It changes one thing in the page: the
+/// posts how much taller the document became, in CSS pixels (negative when it
+/// became shorter), and which quotes are open now. It changes one thing in the page: the
 /// button's tooltip, "Show Quoted Text" or "Hide Quoted Text".
 @MainActor
 public enum QuoteToggleScript {
@@ -22,6 +22,15 @@ public enum QuoteToggleScript {
     public static let handlerName: String = "rimuQuoteToggle"
     /// The largest change accepted, in CSS pixels; larger reports count as unknown.
     public static let maxChange: Double = 1_000_000
+
+    /// What the script tells about a quote that was opened or closed.
+    public struct Report: Equatable, Sendable {
+        /// How much taller the document became, in CSS pixels; `nil` when it is not known.
+        public let change: Double?
+        /// The places of the quotes that are open now among all folded
+        /// quotes, in document order from 0; `nil` when they are not known.
+        public let openQuotes: [Int]?
+    }
 
     /// The script's source.
     static let source: String = """
@@ -49,7 +58,9 @@ public enum QuoteToggleScript {
             if (summary) { summary.title = quote.open ? "Hide Quoted Text" : "Show Quoted Text"; }
             const change = before === null ? 0 : height() - before;
             before = null;
-            handler.postMessage(change);
+            const quotes = Array.from(document.querySelectorAll("details[data-rimu-level]"));
+            const open = quotes.flatMap((one, place) => one.open ? [place] : []);
+            handler.postMessage({ change, open });
           }, true);
         })();
         """
@@ -73,9 +84,18 @@ public enum QuoteToggleScript {
         controller.removeScriptMessageHandler(forName: handlerName, contentWorld: world)
     }
 
-    /// The height change a report carries.
+    /// Read a report.
     ///
     /// - Parameter body: The message body the script posted.
+    /// - Returns: What it says, as far as it can be read.
+    public static func report(from body: Any) -> Report {
+        let fields: [String: Any] = body as? [String: Any] ?? [:]
+        return Report(change: fields["change"].flatMap(change(from:)), openQuotes: fields["open"] as? [Int])
+    }
+
+    /// The height change a report carries.
+    ///
+    /// - Parameter body: The change the script posted.
     /// - Returns: The change in CSS pixels, or `nil` when the script could
     ///   not tell (no number, not finite, zero, or beyond `maxChange`): the
     ///   view then has to be measured again.
@@ -108,14 +128,13 @@ public enum QuoteToggleScript {
 /// script's own world and the main frame, and ignores everything else.
 @MainActor
 public final class QuoteToggleMessageHandler: NSObject, WKScriptMessageHandler {
-    /// Receives the document's height change in CSS pixels, or `nil` when
-    /// it is not known.
-    public var onToggle: (@MainActor (Double?) -> Void)?
+    /// Receives what changed when a quote was opened or closed.
+    public var onToggle: (@MainActor (QuoteToggleScript.Report) -> Void)?
 
     /// Create a handler.
     ///
     /// - Parameter onToggle: Receives the reports.
-    public init(onToggle: (@MainActor (Double?) -> Void)? = nil) {
+    public init(onToggle: (@MainActor (QuoteToggleScript.Report) -> Void)? = nil) {
         self.onToggle = onToggle
     }
 
@@ -128,6 +147,6 @@ public final class QuoteToggleMessageHandler: NSObject, WKScriptMessageHandler {
         guard message.world == QuoteToggleScript.world, message.frameInfo.isMainFrame else {
             return
         }
-        onToggle?(QuoteToggleScript.change(from: message.body))
+        onToggle?(QuoteToggleScript.report(from: message.body))
     }
 }

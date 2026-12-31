@@ -85,6 +85,20 @@ const MAX_LEVELS: usize = 32;
 const VOID_ELEMENTS: &[&str] =
     &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
 
+/// What the folding does with a forwarded message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Forwards {
+    /// It stays as it is, as part of the mail: for showing it.
+    Leave,
+    /// It is wrapped like a quote, with the level [`FORWARD_LEVEL`]: for
+    /// copying the mail as Markdown, where a forward is written as a quote.
+    /// What is folded is the same.
+    Mark,
+}
+
+/// The level of a forwarded message under [`Forwards::Mark`].
+pub(crate) const FORWARD_LEVEL: usize = 0;
+
 /// Parents a `<details>` cannot be put into without the parser moving it.
 const NO_DETAILS_PARENTS: &[&str] =
     &["table", "thead", "tbody", "tfoot", "tr", "colgroup", "ul", "ol", "dl", "select", "p", "svg"];
@@ -120,7 +134,7 @@ pub const SUBJECT_LABELS: &[&str] =
     &["subject", "betreff", "objet", "asunto", "assunto", "oggetto", "onderwerp", "тема", "emne", "ämne"];
 
 /// "To" and "Cc" labels, lower-case, without the colon.
-const RECIPIENT_LABELS: &[&str] = &[
+pub(crate) const RECIPIENT_LABELS: &[&str] = &[
     "to",
     "an",
     "à",
@@ -171,7 +185,7 @@ const PLAIN_HEADER_LINES: usize = 6;
 const MAX_NAME_WORDS: usize = 6;
 
 /// Elements that start a new line of text and end it.
-const LINE_ELEMENTS: &[&str] = &[
+pub(crate) const LINE_ELEMENTS: &[&str] = &[
     "address",
     "article",
     "blockquote",
@@ -466,7 +480,7 @@ fn tag_name(inside: &str) -> String {
 /// no-break and zero-width spaces dropped, trimmed, lower-case.
 ///
 /// Input: escaped or raw text. Returns the normalized text.
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     text.replace("&nbsp;", " ")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -480,14 +494,14 @@ fn normalize(text: &str) -> String {
 /// (`From:`, `Envoyé :`).
 ///
 /// Inputs: normalized text and the labels. Returns `true` on a match.
-fn starts_with_label(text: &str, labels: &[&str]) -> bool {
+pub(crate) fn starts_with_label(text: &str, labels: &[&str]) -> bool {
     labels.iter().any(|label| text.strip_prefix(label).is_some_and(|rest| rest.trim_start().starts_with(':')))
 }
 
 /// Whether text names a forwarded message.
 ///
 /// Input: normalized text. Returns `true` when it holds a forward phrase.
-fn is_forward_phrase(text: &str) -> bool {
+pub(crate) fn is_forward_phrase(text: &str) -> bool {
     FORWARD_PHRASES.iter().any(|phrase| text.contains(phrase))
 }
 
@@ -506,13 +520,15 @@ struct Span {
     start: usize,
     /// Where it closes.
     end: usize,
+    /// Whether it is a forwarded message, not one that is answered.
+    is_forward: bool,
 }
 
 /// The quoted messages marked by the mail program's own markup.
 ///
 /// Input: the tree. Returns each one's span and the indexes of the elements
 /// that hold them (a header block right at the start of one is the same
-/// quote, not a deeper one).
+/// quote, not a deeper one). Forwarded messages are among the spans.
 fn element_quotes(tree: &Tree<'_>) -> (Vec<Span>, Vec<usize>) {
     let mut spans = Vec::new();
     let mut holders = Vec::new();
@@ -531,7 +547,7 @@ fn element_quotes(tree: &Tree<'_>) -> (Vec<Span>, Vec<usize>) {
         let is_prefix = has_class(&node.class, "moz-cite-prefix");
         if is_prefix {
             if let Some(next) = tree.sibling_element(index, true).filter(|&i| tree.nodes[i].name == "blockquote") {
-                spans.push(Span { start: node.start, end: tree.nodes[next].end });
+                spans.push(Span { start: node.start, end: tree.nodes[next].end, is_forward: false });
                 holders.push(next);
             }
             continue;
@@ -548,8 +564,8 @@ fn element_quotes(tree: &Tree<'_>) -> (Vec<Span>, Vec<usize>) {
             && tree.sibling_element(index, false).is_some_and(|i| has_class(&tree.nodes[i].class, "moz-cite-prefix"));
         let forwarded =
             is_forward_phrase(&tree.first_text_in(index)) || is_forward_phrase(&tree.last_text_before(node.start));
-        if !after_prefix && !forwarded {
-            spans.push(Span { start: node.start, end: node.end });
+        if !after_prefix {
+            spans.push(Span { start: node.start, end: node.end, is_forward: forwarded });
         }
     }
     (spans, holders)
@@ -723,17 +739,15 @@ fn header_starts(tree: &Tree<'_>, texts: &[usize]) -> Vec<usize> {
 /// Inputs: the tree and the elements that already hold a quote. Each block
 /// runs from its first line (widened to the element that starts with it,
 /// and to a rule right above) to the end of the element holding it.
-/// Returns the spans.
+/// A block after a forward phrase is a forwarded message, which starts with
+/// that phrase. Returns the spans.
 fn header_quotes(tree: &Tree<'_>, holders: &[usize]) -> Vec<Span> {
     let texts: Vec<usize> =
         tree.nodes.iter().enumerate().filter(|(_, n)| n.is_text && n.has_text).map(|(i, _)| i).collect();
     let mut spans = Vec::new();
     for position in header_starts(tree, &texts) {
-        let text = texts[position];
-        if position > 0 && is_forward_phrase(&tree.label_text(texts[position - 1])) {
-            continue;
-        }
-        let mut at = text;
+        let is_forward = position > 0 && is_forward_phrase(&tree.label_text(texts[position - 1]));
+        let mut at = if is_forward { texts[position - 1] } else { texts[position] };
         loop {
             let parent = tree.nodes[at].parent;
             if parent == 0
@@ -763,7 +777,7 @@ fn header_quotes(tree: &Tree<'_>, holders: &[usize]) -> Vec<Span> {
             .sibling_element(at, false)
             .filter(|&i| tree.nodes[i].name == "hr")
             .map_or(tree.nodes[at].start, |i| tree.nodes[i].start);
-        spans.push(Span { start, end: tree.nodes[parent].close_start });
+        spans.push(Span { start, end: tree.nodes[parent].close_start, is_forward });
     }
     spans
 }
@@ -776,22 +790,42 @@ fn header_quotes(tree: &Tree<'_>, holders: &[usize]) -> Vec<Span> {
 /// `<summary>`; a quote holding a search match starts open. Nothing else in
 /// the body changes. Returns the body.
 pub(crate) fn fold_html(body: &str, is_forward: bool) -> String {
+    fold_html_with(body, is_forward, Forwards::Leave)
+}
+
+/// The quoted messages of an HTML body that are folded.
+struct Folding {
+    /// Each one's bytes and level, in document order, an outer one first.
+    quotes: Vec<(Span, usize)>,
+    /// The forwarded message, which is not folded.
+    forward: Option<Span>,
+}
+
+/// Finds what is folded in a sanitized HTML body.
+///
+/// Inputs: as [`fold_html`]. Returns the quotes and the first forwarded
+/// message that is no part of one.
+fn folding(body: &str, is_forward: bool) -> Folding {
     let tree = Tree::parse(body);
     let (mut spans, holders) = element_quotes(&tree);
     spans.extend(header_quotes(&tree, &holders));
     spans.retain(|s| s.start < s.end);
+    let (mut forwards, mut spans): (Vec<Span>, Vec<Span>) = spans.into_iter().partition(|s| s.is_forward);
     spans.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
     spans.dedup_by_key(|s| s.start);
 
-    let mut kept: Vec<(Span, usize)> = Vec::new();
+    let mut quotes: Vec<(Span, usize)> = Vec::new();
     let mut open: Vec<Span> = Vec::new();
     let mut forward_left = is_forward;
-    for span in spans {
+    for (index, span) in spans.into_iter().enumerate() {
         while open.last().is_some_and(|top| top.end <= span.start) {
             open.pop();
         }
         if open.last().is_some_and(|top| span.end > top.end) || open.len() >= MAX_LEVELS {
             continue;
+        }
+        if is_forward && index == 0 {
+            forwards.push(span);
         }
         if open.is_empty() {
             // No words of the sender's own before it: a forward. Text after it: an answer below.
@@ -804,11 +838,31 @@ pub(crate) fn fold_html(body: &str, is_forward: bool) -> String {
             }
         }
         open.push(span);
-        kept.push((span, open.len()));
+        quotes.push((span, open.len()));
+    }
+    let holds_or_misses = |forward: &Span, quote: &Span| {
+        quote.end <= forward.start
+            || quote.start >= forward.end
+            || (quote.start > forward.start && quote.end <= forward.end)
+    };
+    forwards.retain(|forward| quotes.iter().all(|(quote, _)| holds_or_misses(forward, quote)));
+    let forward = forwards.into_iter().min_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
+    Folding { quotes, forward }
+}
+
+/// [`fold_html`] with a choice of what happens to a forwarded message.
+///
+/// Inputs: as [`fold_html`], and the choice. Returns the body.
+pub(crate) fn fold_html_with(body: &str, is_forward: bool, forwards: Forwards) -> String {
+    let Folding { quotes: mut kept, forward } = folding(body, is_forward);
+    match forwards {
+        Forwards::Leave => {}
+        Forwards::Mark => kept.extend(forward.map(|span| (span, FORWARD_LEVEL))),
     }
     if kept.is_empty() {
         return body.to_string();
     }
+    kept.sort_by(|(a, _), (b, _)| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
 
     // Closing tags first at a shared position, inner before outer; then opening tags, outer first.
     let mut inserts: Vec<(usize, u8, usize, String)> = Vec::new();
@@ -848,6 +902,19 @@ struct Line<'a> {
     text: &'a str,
 }
 
+/// Takes the `>` quote marks off a line of plain text.
+///
+/// Input: the line. Returns how many it starts with and the text after them.
+pub(crate) fn without_marks(line: &str) -> (usize, &str) {
+    let mut rest = line;
+    let mut depth = 0;
+    while let Some(after) = rest.strip_prefix(' ').unwrap_or(rest).strip_prefix('>') {
+        depth += 1;
+        rest = after;
+    }
+    (depth, rest)
+}
+
 /// Splits plain text into lines with their quote depth.
 ///
 /// Input: the body. Returns the lines in order.
@@ -855,19 +922,8 @@ fn plain_lines(text: &str) -> Vec<Line<'_>> {
     let mut lines = Vec::new();
     let mut start = 0;
     for raw in text.split_inclusive('\n') {
-        let mut rest = raw.trim_end_matches(['\n', '\r']);
-        let mut depth = 0;
-        loop {
-            let trimmed = rest.strip_prefix(' ').unwrap_or(rest);
-            match trimmed.strip_prefix('>') {
-                Some(after) => {
-                    depth += 1;
-                    rest = after;
-                }
-                None => break,
-            }
-        }
-        lines.push(Line { start, depth, text: rest.trim() });
+        let (depth, text) = without_marks(raw.trim_end_matches(['\n', '\r']));
+        lines.push(Line { start, depth, text: text.trim() });
         start += raw.len();
     }
     lines
@@ -937,23 +993,42 @@ fn plain_trailing_run(lines: &[Line<'_>], from: usize, depth: usize) -> Option<u
     Some(first).filter(|&i| i > from || from == 0)
 }
 
-/// Escapes a plain-text body and folds its quoted messages.
+/// The quoted messages of a plain text that are folded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PlainFolding {
+    /// Where each starts, in order: it runs to the end of the text, with the
+    /// next ones inside it.
+    pub(crate) quotes: Vec<usize>,
+    /// Where a forwarded message starts, which is not folded. It stands
+    /// before the quotes and also runs to the end.
+    pub(crate) forward: Option<usize>,
+}
+
+/// The line a forwarded message starts at, by its "Forwarded message" rule.
 ///
-/// Inputs: the decoded body, the search-match finder (`None` marks nothing)
-/// and whether the mail is a forward. Returns escaped HTML text, each
-/// quoted message inside `<details class="rimu-quote">` up to the end of
-/// the text; a quote holding a search match starts open.
-pub(crate) fn fold_plain(text: &str, matches: Option<&MatchFinder<'_>>, is_forward: bool) -> String {
-    let escape = |piece: &str| match matches {
-        Some(find) => mark_plain_text(piece, find),
-        None => escape_html(piece),
-    };
+/// Input: the lines. Returns the first unquoted line with a forward phrase
+/// that has a "From" line right below it, blank lines aside.
+fn plain_forward_line(lines: &[Line<'_>]) -> Option<usize> {
+    (0..lines.len()).find(|&index| {
+        let below = lines[index + 1..].iter().find(|line| !line.text.is_empty());
+        lines[index].depth == 0
+            && is_forward_phrase(&lines[index].text.to_lowercase())
+            && below.is_some_and(|line| starts_with_label(&line.text.to_lowercase(), FROM_LABELS))
+    })
+}
+
+/// Finds what is folded in a plain text.
+///
+/// Inputs: the text and whether the mail is a forward. Returns the quotes
+/// and the forwarded message.
+pub(crate) fn plain_folding(text: &str, is_forward: bool) -> PlainFolding {
     let lines = plain_lines(text);
-    let mut starts: Vec<usize> = Vec::new();
+    let mut quotes: Vec<usize> = Vec::new();
+    let mut forward = plain_forward_line(&lines).map(|line| lines[line].start);
     let mut from = 0;
     let mut depth = 0;
     let mut forward_left = is_forward;
-    while starts.len() < MAX_LEVELS && from < lines.len() {
+    while quotes.len() < MAX_LEVELS && from < lines.len() {
         let header = (from..lines.len()).find(|&i| plain_header_at(&lines, i));
         let run = plain_trailing_run(&lines, from, depth + 1);
         let (line, by_run) = match (header, run) {
@@ -977,8 +1052,11 @@ pub(crate) fn fold_plain(text: &str, matches: Option<&MatchFinder<'_>>, is_forwa
                 from = below + 1;
             }
         }
-        if starts.is_empty() {
+        if quotes.is_empty() {
             let own_words = lines[..line].iter().any(|l| !l.text.is_empty());
+            if forward_left {
+                forward = Some(forward.map_or(lines[line].start, |start| start.min(lines[line].start)));
+            }
             if !own_words {
                 continue;
             }
@@ -987,8 +1065,24 @@ pub(crate) fn fold_plain(text: &str, matches: Option<&MatchFinder<'_>>, is_forwa
                 continue;
             }
         }
-        starts.push(lines[line].start);
+        quotes.push(lines[line].start);
     }
+    let forward = forward.filter(|start| quotes.first().is_none_or(|first| start < first));
+    PlainFolding { quotes, forward }
+}
+
+/// Escapes a plain-text body and folds its quoted messages.
+///
+/// Inputs: the decoded body, the search-match finder (`None` marks nothing)
+/// and whether the mail is a forward. Returns escaped HTML text, each
+/// quoted message inside `<details class="rimu-quote">` up to the end of
+/// the text; a quote holding a search match starts open.
+pub(crate) fn fold_plain(text: &str, matches: Option<&MatchFinder<'_>>, is_forward: bool) -> String {
+    let escape = |piece: &str| match matches {
+        Some(find) => mark_plain_text(piece, find),
+        None => escape_html(piece),
+    };
+    let starts = plain_folding(text, is_forward).quotes;
     if starts.is_empty() {
         return escape(text);
     }

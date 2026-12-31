@@ -21,6 +21,7 @@ extension ReaderModel {
         whyPopover = nil
         remoteContentPopover = nil
         inviteMenu = nil
+        messageMenu = nil
     }
 
     /// Close the translation menu (Esc, a click outside it, a chosen row).

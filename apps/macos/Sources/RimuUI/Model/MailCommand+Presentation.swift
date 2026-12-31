@@ -53,6 +53,8 @@ extension MailCommand {
         case .label: return "Label"
         case .print: return "Print…"
         case .printConversation: return "Print Conversation…"
+        case .copyMessageMarkdown: return "Copy Message as Markdown"
+        case .copyConversationMarkdown: return "Copy Conversation as Markdown"
         case .toggleRead: return "Mark as Read or Unread"
         case .openInNewWindow: return "Open in New Window"
         case .saveSearch: return "Save Search"
@@ -106,6 +108,7 @@ extension MailCommand {
         case .label: return .tag
         // The Figma set has no printer; the generic document stands in.
         case .print, .printConversation: return .draft
+        case .copyMessageMarkdown, .copyConversationMarkdown: return .markdown
         // Nor one for a saved file or a message's source: the same document.
         case .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments: return .draft
         }
@@ -122,7 +125,7 @@ extension MailCommand {
             .filterUnread, .filterStarred, .filterAttachments, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
             .goToInbox:
             return .navigation
-        case .compose, .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+        case .compose, .print, .printConversation, .copyMessageMarkdown, .copyConversationMarkdown, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             // Listed in the Edit menu, where a Mac app has them.
             .findInMessage:
             return .writing

@@ -97,6 +97,8 @@ public enum Keymap {
         case .showActivity: return [self.command("0", .option)]
         case .print: return [self.command("p")]
         case .printConversation: return [self.command("p", .option)]
+        case .copyMessageMarkdown: return [self.command("c", .shift)]
+        case .copyConversationMarkdown: return [self.command("c", .option)]
         case .saveSearch: return [self.command("s")]
         case .saveMessage: return [self.command("s", .shift)]
         case .showHeaders: return [self.command("h", .shift)]
@@ -136,7 +138,8 @@ public enum Keymap {
         case .focusSearch: return [self.command("f", .option)]
         case .sync: return [self.command("n", .shift)]
         case .openInNewWindow: return [self.command("o")]
-        case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch,
+        case .undo, .openCommandPalette, .showActivity, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .saveAllAttachments,
             .showHeaders, .showRawMessage, .findInMessage, .findNextMatch, .findPreviousMatch:
             return gmailChords(command)
@@ -173,7 +176,8 @@ public enum Keymap {
         case .focusSearch: return [self.command("f", .option)]
         case .sync: return [self.command("k", .control)]
         case .openInNewWindow: return [self.command("o")]
-        case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch,
+        case .undo, .openCommandPalette, .showActivity, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .saveAllAttachments,
             .showHeaders, .showRawMessage, .findInMessage, .findNextMatch, .findPreviousMatch:
             return gmailChords(command)

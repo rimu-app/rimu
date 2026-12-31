@@ -16,6 +16,7 @@ extension ReaderModel {
         remoteContentPopover = nil
         translationMenu = nil
         inviteMenu = nil
+        messageMenu = nil
     }
 
     /// Close the confirmation popover (Esc, a click outside it, or its button).

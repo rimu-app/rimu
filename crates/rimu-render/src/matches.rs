@@ -24,6 +24,9 @@ pub type MatchFinder<'a> = dyn Fn(&str) -> Vec<Range<usize>> + 'a;
 
 /// The opening tag of a marked match.
 const MARK_OPEN: &str = "<mark class=\"rimu-match\">";
+
+/// The class of a marked match.
+pub(crate) const MARK_CLASS: &str = "rimu-match";
 /// The closing tag of a marked match.
 const MARK_CLOSE: &str = "</mark>";
 

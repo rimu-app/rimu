@@ -413,8 +413,29 @@ public enum DarkenScript {
     ///   document then stays as it was).
     @discardableResult
     public static func run(in webView: WKWebView, pane: ThemeColor) async -> Summary? {
-        let script: String = source + "\n" + call(pane: pane)
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Summary?, Never>) in
+        await evaluate(source + "\n" + call(pane: pane), in: webView)
+    }
+
+    /// Darken the document a web view shows, unless the script ran in it
+    /// before: each document has a world of its own, so one that came after
+    /// the script ran does not have it.
+    ///
+    /// - Parameters:
+    ///   - webView: A message web view whose document finished loading.
+    ///   - pane: The colour of the surface the body is drawn on.
+    /// - Returns: What changed, or `nil` when the script had run or could not.
+    static func runIfMissing(in webView: WKWebView, pane: ThemeColor) async -> Summary? {
+        await evaluate("if (typeof rimuDarken !== 'function') {\n" + source + "\n" + call(pane: pane) + "\n}", in: webView)
+    }
+
+    /// Evaluate a script that ends in a run's summary.
+    ///
+    /// - Parameters:
+    ///   - script: The script.
+    ///   - webView: The web view to run it in.
+    /// - Returns: The summary, or `nil` when the script gave none or failed.
+    private static func evaluate(_ script: String, in webView: WKWebView) async -> Summary? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Summary?, Never>) in
             webView.evaluateJavaScript(script, in: nil, in: world) { result in
                 switch result {
                 case .success(let value):

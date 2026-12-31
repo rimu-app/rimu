@@ -471,6 +471,16 @@ open.
 **Simplified layout** drops the sender's design and keeps headings, lists, links
 and real tables. Text the sender hid is removed.
 
+**Copy as Markdown** leaves out the quoted messages the reading view folds and
+keeps those that are open there, as quotes. Both fold the same body with the
+same code (`crates/rimu-render/src/quotes.rs`), so the copy needs to know how
+the message is shown: layout, remote images, search marks, translation. When a
+whole conversation is copied, a folded message that is nowhere in it stays,
+once, at the oldest message that quotes it. A quote with another word or picture
+than the message counts as another message. Whatever Markdown would read as more
+than text is escaped, and each piece is read back to check that it still says
+the same.
+
 ## Tracker list
 
 The list of known email trackers is a text file in a format of its own, parsed

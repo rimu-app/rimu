@@ -19,7 +19,7 @@ use crate::sanitize::RemoteContent;
 use crate::trackers::css::neutralize_css;
 use crate::trackers::list::host_of;
 use crate::trackers::TrackerList;
-use crate::url::{is_remote_url, normalize};
+use crate::url::{is_remote_url, normalize, percent_decode};
 
 /// What the remote-image pass found in a message body.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -52,16 +52,32 @@ impl RemoteImages {
     }
 }
 
+/// What stands for a remote image the policy blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockedImages {
+    /// Its placeholder.
+    Replaced,
+    /// Its placeholder with the image after it: for text that names images
+    /// and is folded as it is shown.
+    Kept,
+}
+
 /// Removes trackers from a sanitized body, counts remote images and, under
 /// the blocking policy, replaces each remote image with a placeholder.
 ///
-/// Inputs: the sanitizer's output, the remote-content policy and the list of
-/// known trackers. Known-tracker `<img>` tags and tracking pixels are
-/// dropped; known-tracker `background` attributes are dropped; known-tracker
-/// URLs in `style` attributes and `<style>` blocks are made inert. Under the
-/// blocking policy every other remote image becomes a
-/// [`blocked_placeholder`]. Returns the new body and what was found.
-pub(crate) fn strip_trackers(body: &str, policy: RemoteContent, list: &TrackerList) -> (String, RemoteImages) {
+/// Inputs: the sanitizer's output, the remote-content policy, the list of
+/// known trackers, and whether blocked images stay after their placeholders.
+/// Known-tracker `<img>` tags and tracking pixels are dropped; known-tracker
+/// `background` attributes are dropped; known-tracker URLs in `style`
+/// attributes and `<style>` blocks are made inert. Under the blocking policy
+/// every other remote image becomes a [`blocked_placeholder`]. Returns the new
+/// body and what was found.
+pub(crate) fn strip_trackers(
+    body: &str,
+    policy: RemoteContent,
+    list: &TrackerList,
+    blocked: BlockedImages,
+) -> (String, RemoteImages) {
     let lower = body.to_ascii_lowercase();
     let mut out = String::with_capacity(body.len());
     let mut found = RemoteImages::default();
@@ -105,6 +121,10 @@ pub(crate) fn strip_trackers(body: &str, policy: RemoteContent, list: &TrackerLi
                 RemoteContent::Block => {
                     found.other_remote |= value("style").is_some_and(css_is_remote);
                     out.push_str(&blocked_placeholder(src, value("alt"), value("width"), value("height")));
+                    match blocked {
+                        BlockedImages::Replaced => {}
+                        BlockedImages::Kept => out.push_str(tag),
+                    }
                     cursor = end;
                     continue;
                 }
@@ -189,6 +209,10 @@ fn clean_tag(tag: &str, attributes: &[Attribute], list: &TrackerList, found: &mu
 const BLOCKED_ICON: &str = "<svg width=\"20\" height=\"20\" viewBox=\"0 0 16 16\" aria-hidden=\"true\">\
 <path class=\"f\" transform=\"translate(1.5 7.5)\" d=\"M0 4L4 0L7 3L9 1L13 4.5L13 6L0 6Z\"/>\
 <path class=\"l\" transform=\"translate(1.5 2.5)\" d=\"M0 9L4 5L7 8L9 6L13 9.5M0 0L13 0L13 11L0 11ZM9 1.5L10.3 2.8L9 4.1L7.7 2.8Z\"/></svg>";
+
+/// What the name of a picture ends in.
+const PICTURE_EXTENSIONS: &[&str] =
+    &["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "heic", "heif", "avif", "ico"];
 
 /// Narrowest declared box that still shows the caption, in pixels.
 const CAPTION_MIN_WIDTH: u32 = 160;
@@ -287,6 +311,17 @@ fn name_and_host(src: &str) -> (String, String) {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let name = path.rsplit('/').next().unwrap_or_default();
     (name.to_string(), host.to_string())
+}
+
+/// The file name in the address of a picture on the web.
+///
+/// Input: the address. Returns its last part, percent-decoded, when that ends
+/// like the name of a picture; any other says nothing to a reader.
+pub(crate) fn file_name_in(src: &str) -> Option<String> {
+    let name = String::from_utf8_lossy(&percent_decode(&name_and_host(src).0)).into_owned();
+    let (stem, extension) = name.rsplit_once('.')?;
+    let known = PICTURE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str());
+    (known && !stem.is_empty() && !name.contains(['/', '\\'])).then_some(name)
 }
 
 /// A declared length as whole pixels, when it is a plain positive number
@@ -459,7 +494,7 @@ mod tests {
     #[test]
     fn style_text_is_left_alone() {
         let body = "<style>/* <img src=\"https://t/p.gif\" width=\"1\"> */</style><p>x</p>";
-        let (out, found) = strip_trackers(body, RemoteContent::Block, &TrackerList::default());
+        let (out, found) = strip_trackers(body, RemoteContent::Block, &TrackerList::default(), BlockedImages::Replaced);
         assert_eq!(out, body);
         assert_eq!(found, RemoteImages::default());
     }

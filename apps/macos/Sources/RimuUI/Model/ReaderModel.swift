@@ -30,6 +30,9 @@ public struct ThreadMessage: Equatable, Identifiable, Sendable {
     public var translatable: TranslatableMessage?
     /// Whether it is shown translated.
     public var translation: TranslationPhase = .original
+    /// The language it is shown translated into, as the core's code; `nil`
+    /// while it is shown as it was written.
+    public var translatedInto: String?
 
     /// The message id.
     public var id: UInt64 { message.id }
@@ -122,6 +125,7 @@ public final class ReaderModel {
                 find.reset()
             }
             tellNewest()
+            updateMessageMenu()
             if !isLoading {
                 let waiting: [CheckedContinuation<Void, Never>] = waitingForLoad
                 waitingForLoad = []
@@ -194,7 +198,11 @@ public final class ReaderModel {
     /// read and only its list row is shown, or it was read and has none any
     /// more (it became part of another one, or was deleted) and those shown
     /// are from before.
-    private var isPartial: Bool = false
+    private var isPartial: Bool = false {
+        didSet {
+            updateMessageMenu()
+        }
+    }
     /// Whether the conversation could not be read when it was opened, and
     /// was not since: only its row is shown, so other messages that a
     /// refresh finds did not arrive.
@@ -204,6 +212,9 @@ public final class ReaderModel {
     public private(set) var foldedIDs: [UInt64] = []
     /// Messages the user loaded remote content for once ("Load once"), this session only.
     public private(set) var remoteAllowed: Set<UInt64> = []
+    /// The places of the open quotes in the bodies on screen where one was
+    /// opened or closed, by message; the others are as their documents have them.
+    @ObservationIgnored var openQuotes: [UInt64: [Int]] = [:]
     /// Messages shown translated ("Translate"), this session only.
     public private(set) var translatedIDs: Set<UInt64> = []
     /// Messages the user wants as they were written ("Show original"), or
@@ -270,6 +281,9 @@ public final class ReaderModel {
     /// The message whose invitation card has its "Change" menu open, if
     /// any; one at a time, never with another popover (see `ReaderModel+InviteMenu`).
     public internal(set) var inviteMenu: UInt64?
+    /// The open "More" menu of a message's sender row, if any; one at a
+    /// time, never with another popover (see `ReaderModel+MessageMenu`).
+    public internal(set) var messageMenu: MessageMenuState?
     /// The link under the pointer or keyboard focus in this reader's message
     /// bodies, for the link destination label.
     public let linkHover: LinkHoverModel = LinkHoverModel()
@@ -286,13 +300,13 @@ public final class ReaderModel {
     /// The mail core.
     @ObservationIgnored private let service: MailService
     /// How many levels of quoted messages a mail shows when it is opened.
-    @ObservationIgnored private let shownQuotes: @MainActor () -> ShownQuotes
+    @ObservationIgnored let shownQuotes: @MainActor () -> ShownQuotes
     /// The language mail is translated into; `nil` when this build cannot translate.
     @ObservationIgnored private let translationTarget: @MainActor () -> String?
     /// The languages whose mail opens translated (the Translation preference).
     @ObservationIgnored private let alwaysTranslated: @MainActor () -> [String]
     /// Whether a message is shown simplified (`SimplifiedChoices`).
-    @ObservationIgnored private let simplifies: @MainActor (UInt64) -> Bool
+    @ObservationIgnored let simplifies: @MainActor (UInt64) -> Bool
 
     /// Create a model.
     ///
@@ -563,6 +577,7 @@ public final class ReaderModel {
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
+        messageMenu = nil
         linkHover.clear()
         focusedID = nil
         showsFocus = false
@@ -1203,6 +1218,7 @@ public final class ReaderModel {
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
+        messageMenu = nil
         linkHover.clear()
         focusedID = nil
         showsFocus = false
@@ -1315,6 +1331,8 @@ public final class ReaderModel {
         let subject: String?
         /// What can be translated of the message.
         let translatable: TranslatableMessage?
+        /// The language it was translated into, for a translated render.
+        let translatedInto: String?
     }
 
     /// Render a message off the main thread: translated when it is one of
@@ -1373,7 +1391,9 @@ public final class ReaderModel {
             }
             body.document = QuoteFolding.showing(shown, in: body.document)
             let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
-            return RenderResult(load: load, body: body, details: details, subject: subject, translatable: translatable)
+            return RenderResult(
+                load: load, body: body, details: details, subject: subject, translatable: translatable,
+                translatedInto: subject == nil ? nil : target)
         }
     }
 
@@ -1391,6 +1411,7 @@ public final class ReaderModel {
             message.body = .loaded(result.body)
             message.translatable = result.translatable
             message.translation = result.subject.map { .translated(subject: $0) } ?? .original
+            message.translatedInto = result.translatedInto
             if withDetails {
                 message.details = result.details
             }

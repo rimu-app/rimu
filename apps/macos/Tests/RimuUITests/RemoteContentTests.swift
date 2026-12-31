@@ -129,6 +129,7 @@ final class RemoteContentTests: XCTestCase {
             ("unsubscribe", { $0.toggleUnsubscribe(for: 1) }, { $0.unsubscribePopover != nil }),
             ("translation", { $0.toggleTranslationMenu(for: 1) }, { $0.translationMenu != nil }),
             ("invite", { $0.toggleInviteMenu(for: 1) }, { $0.inviteMenu != nil }),
+            ("more", { $0.toggleMessageMenu(for: 1) }, { $0.messageMenu != nil }),
         ]
         for other in others {
             reader.toggleRemoteContent(for: 1)

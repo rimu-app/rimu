@@ -205,6 +205,26 @@ final class QuotedMessagesTests: XCTestCase {
         XCTAssertNil(QuoteToggleScript.change(from: "120"))
     }
 
+    /// A report says the change and which quotes are open, each as far as it can be read.
+    func testReport() {
+        let read: (Any) -> QuoteToggleScript.Report = { QuoteToggleScript.report(from: $0) }
+        XCTAssertEqual(
+            read(["change": 120.5, "open": [0, 2]]), QuoteToggleScript.Report(change: 120.5, openQuotes: [0, 2]))
+        XCTAssertEqual(
+            read(["change": 0, "open": [Int]()] as [String: Any]), QuoteToggleScript.Report(change: nil, openQuotes: []))
+        XCTAssertEqual(read(["open": ["x"]]), QuoteToggleScript.Report(change: nil, openQuotes: nil))
+        XCTAssertEqual(read(120), QuoteToggleScript.Report(change: nil, openQuotes: nil))
+    }
+
+    /// The places of the quotes that start open.
+    func testOpenQuotesOfADocument() {
+        XCTAssertEqual(QuoteFolding.openQuotes(in: document()), [])
+        XCTAssertEqual(QuoteFolding.openQuotes(in: document(shown: [1, 3])), [0, 2])
+        XCTAssertEqual(QuoteFolding.openQuotes(in: QuoteFolding.showing(.two, in: document())), [0, 1])
+        XCTAssertEqual(QuoteFolding.openQuotes(in: "<p>new</p>"), [])
+        XCTAssertEqual(ShownQuotes.allCases.map(\.levels), [0, 1, 2, .max])
+    }
+
     /// The new height is the old one plus the change at the page zoom.
     func testHeightAfterAToggle() {
         XCTAssertEqual(QuoteToggleScript.height(after: 200, change: 100, pageZoom: 1), 300)

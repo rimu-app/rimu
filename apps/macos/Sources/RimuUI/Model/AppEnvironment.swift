@@ -33,6 +33,11 @@ public struct AppEnvironment {
     public let folderPanel: AttachmentFolderPanel
     /// Shows files selected in Finder (nothing, unless the app passes the workspace's).
     public let revealFiles: @MainActor ([URL]) -> Void
+    /// Puts text on the clipboard as plain text and returns whether that
+    /// worked (nothing is copied, unless the app passes the Mac's clipboard).
+    public let copyText: @MainActor (String) -> Bool
+    /// Counts what was put on the clipboard, by any app.
+    public let clipboardChanges: @MainActor () -> Int
 
     /// The clock (new-mail notifications skip mail older than a day).
     public let now: @MainActor () -> Date
@@ -61,6 +66,8 @@ public struct AppEnvironment {
     ///   - savePanel: Asks where to save a message (nowhere, unless given).
     ///   - folderPanel: Asks which folder to save attachments into (none, unless given).
     ///   - revealFiles: Shows files selected in Finder (nothing, unless given).
+    ///   - copyText: Puts text on the clipboard; returns whether that worked (nothing, unless given).
+    ///   - clipboardChanges: Counts what was put on the clipboard (nothing, unless given).
     ///   - now: The clock.
     ///   - userFullName: The full name of the Mac's user (none, unless given).
     ///   - openSettings: Shows the Settings window (nothing, unless given).
@@ -80,6 +87,8 @@ public struct AppEnvironment {
         savePanel: MessageSavePanel = NoSavePanel(),
         folderPanel: AttachmentFolderPanel = NoFolderPanel(),
         revealFiles: @escaping @MainActor ([URL]) -> Void = { _ in },
+        copyText: @escaping @MainActor (String) -> Bool = { _ in true },
+        clipboardChanges: @escaping @MainActor () -> Int = { 0 },
         now: @escaping @MainActor () -> Date = { Date() },
         userFullName: @escaping @MainActor () -> String = { "" },
         openSettings: @escaping @MainActor () -> Void = {},
@@ -98,6 +107,8 @@ public struct AppEnvironment {
         self.savePanel = savePanel
         self.folderPanel = folderPanel
         self.revealFiles = revealFiles
+        self.copyText = copyText
+        self.clipboardChanges = clipboardChanges
         self.preferences = preferences
         self.startsServices = startsServices
         self.dock = dock
@@ -120,7 +131,7 @@ public struct AppEnvironment {
     /// The app's: `UserDefaults`, the dock tile, system notifications when
     /// the process has a bundle (else none), `NSApp` activation, Spotlight
     /// for the packaged app on its own data directory, the Mac's power state,
-    /// the system's print dialog, the system's save panel and folder picker, Finder,
+    /// the system's print dialog, the system's save panel and folder picker, Finder, the clipboard,
     /// the full name of the Mac's user.
     public static func live() -> AppEnvironment {
         AppEnvironment(
@@ -136,6 +147,8 @@ public struct AppEnvironment {
             savePanel: SystemSavePanel(),
             folderPanel: SystemFolderPanel(),
             revealFiles: { NSWorkspace.shared.activateFileViewerSelecting($0) },
+            copyText: { PlainTextPasteboard.write($0, to: .general) },
+            clipboardChanges: { NSPasteboard.general.changeCount },
             userFullName: { NSFullUserName() },
             openSettings: { SettingsOpener.open() },
             openKeychainAccess: { KeychainAccessApp.open() },
@@ -143,8 +156,8 @@ public struct AppEnvironment {
         )
     }
     /// A snapshot run's: the given preferences instead of the user's, no
-    /// service that reaches out, no notifications, no Spotlight and no
-    /// browser; the rest as in the app, so its windows look the same.
+    /// service that reaches out, no notifications, no Spotlight, no
+    /// clipboard and no browser; the rest as in the app, so its windows look the same.
     ///
     /// - Parameter preferences: Preferences of the run's own.
     /// - Returns: The environment.

@@ -10,6 +10,7 @@ mod attached_files;
 mod attachment_mention;
 mod backup;
 mod batches;
+mod copied_markdown;
 mod deletions;
 mod encrypted_mail;
 mod error;
@@ -64,6 +65,7 @@ pub use backup::{
     BackupCounts, BackupFailure, ImportResult, OmissionReason, OmittedFile, OpenError, RecoveryResult, UnknownAccounts,
 };
 pub use batches::{BatchAction, BatchInfo, BatchProgress, BatchUndoResult};
+pub use copied_markdown::{CopiedMarkdown, MarkdownMessage, MarkdownScope, MarkdownTranslation};
 pub use deletions::{DeletionPartInfo, DeletionPlanInfo, ListedConversation, ListedMessage};
 pub use encrypted_mail::{EncryptionKind, EncryptionStatus, NewPgpKey, OwnSmimeCertificate, PgpImport, PgpKeyInfo};
 pub use error::{MailboxNameProblem, RimuError};

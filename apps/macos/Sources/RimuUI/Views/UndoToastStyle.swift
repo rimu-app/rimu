@@ -14,7 +14,7 @@ public enum RemoteSenderText {
 /// What the Figma "Undo toast" (component 5:88) shows for an offer: the
 /// leading icon (icon/check in status/success after a sender or a mail
 /// rule was removed or a draft discarded, in text/secondary after "Save
-/// All…" or "Mark All as Read",
+/// All…", "Copy as Markdown" or "Mark All as Read",
 /// icon/send in text/secondary while sending, none after archive, a deletion or a flag
 /// change) and the "z" keycap.
 struct UndoToastStyle: Equatable {
@@ -47,8 +47,8 @@ struct UndoToastStyle: Equatable {
             .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             icon = .check
             iconColor = Palette.success
-        case .savedFiles, .markedAllRead:
-            // Figma "Reading view, after Save All" and "After Mark All as Read": the check in text/secondary.
+        case .savedFiles, .copied, .markedAllRead:
+            // Figma "Reading view, after Save All", "After copying" and "After Mark All as Read": the check in text/secondary.
             icon = .check
             iconColor = Palette.textSecondary
         case .send:
@@ -64,10 +64,10 @@ struct UndoToastStyle: Equatable {
     /// that only says something was done.
     ///
     /// - Parameter offer: The offer.
-    /// - Returns: `false` for `Kind.done` and `Kind.savedFiles`.
+    /// - Returns: `false` for `Kind.done`, `Kind.savedFiles` and `Kind.copied`.
     static func offersUndo(_ offer: UndoOffer) -> Bool {
         switch offer.kind {
-        case .done, .savedFiles:
+        case .done, .savedFiles, .copied:
             return false
         case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
             .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
@@ -87,7 +87,7 @@ struct UndoToastStyle: Equatable {
             return files
         case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
             .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
-            .scheduledSend, .done, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
+            .scheduledSend, .done, .copied, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return nil
         }
     }
@@ -104,7 +104,7 @@ struct UndoToastStyle: Equatable {
         case .senderBlock(_, _, let inSettings):
             return inSettings
         case .move, .flag, .markedAllRead, .deletedForGood, .send, .outgoingCancelled, .draftDiscarded, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer,
-            .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
+            .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .copied, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return false
         }
     }

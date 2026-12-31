@@ -81,7 +81,8 @@ extension AppModel {
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments,
             .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
@@ -115,11 +116,21 @@ extension AppModel {
             .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewTab,
             .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown,
             .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
             return false
         }
+    }
+
+    /// Whether a command would copy the mail behind the source window that
+    /// has the keyboard: that is not what the user looks at.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` for the two that copy as Markdown, with a source window in front.
+    func isForMailBehindSource(_ command: MailCommand) -> Bool {
+        sources.focused != nil && command.copiesMarkdown
     }
 
     /// Carry out a source command for the source window that has the
@@ -141,6 +152,7 @@ extension AppModel {
             .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewTab,
             .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown,
             .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
