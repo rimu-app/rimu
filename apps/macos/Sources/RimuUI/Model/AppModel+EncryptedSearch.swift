@@ -3,21 +3,19 @@ import RimuCore
 
 /// The choice to search encrypted mail (Settings › General).
 extension AppModel {
-    /// The preference with a choice the core may not have yet: it is made in
-    /// a moment, and the core can be busy with the one before for long. A
-    /// quit in between loses nothing, as the next launch gives it to the core.
-    static let searchChoiceToWriteKey: String = "encryption.searchChoiceToWrite"
-    /// The longest a launch waits for a choice to stop the search that the last run did not write.
-    static let searchChoiceLaunchTimeout: Duration = .seconds(2)
+    /// How often a launch looks whether the core has stopped the search.
+    private static let searchChoiceCheckInterval: Duration = .milliseconds(20)
 
     /// The "Search encrypted mail" checkbox: store the choice; the core
     /// lists and indexes encrypted mail by what is inside (on) or forgets
     /// what was inside (off), in the background. Choices reach the core one
-    /// after the other, in the order they were made.
+    /// after the other, in the order they were made. That can take long, so
+    /// the newest is kept apart too (`PendingSearchChoice`): a quit before
+    /// the core has it loses nothing, as the next launch hands it over.
     ///
     /// - Parameter on: The choice.
     public func setSearchEncryptedMail(_ on: Bool) {
-        environment.preferences.set(on, forKey: Self.searchChoiceToWriteKey)
+        pendingSearchChoice.save(on)
         encryption.searchesEncryptedMail = on
         encryption.wasSearchTurnedOff = encryption.wasSearchTurnedOff || !on
         encryption.searchChoiceRevision += 1
@@ -29,28 +27,35 @@ extension AppModel {
     }
 
     /// At launch, before any mail is shown: give the core the choice the last
-    /// run ended too early for. Waits for one that stops the search, but not
-    /// until all mail is listed again: the core follows it from the start.
+    /// run ended too early for, or could not store. Waits until the core has
+    /// stopped the search or could not, so that no list is read before; it
+    /// does that first, and this does not wait until all mail is listed again.
     func writeSearchChoiceOfLastRun() async {
-        guard let choice = environment.preferences.object(forKey: Self.searchChoiceToWriteKey) as? Bool else {
+        guard let choice = pendingSearchChoice.load() else {
             return
         }
         setSearchEncryptedMail(choice)
-        if !choice, let writer = encryption.searchChoiceWriter {
-            _ = await Deadline.wait(for: writer, timeout: Self.searchChoiceLaunchTimeout)
+        guard !choice else {
+            return
+        }
+        let service: MailService = self.service
+        while encryption.searchChoiceWriter != nil, await Background.value({ service.searchEncryptedMail() }) {
+            try? await Task.sleep(for: Self.searchChoiceCheckInterval)
         }
     }
 
     /// Give the core the waiting choice, and then the newest one made
     /// meanwhile, until none waits; those in between are left out. When the
     /// last one fails, a notice says so and the checkbox shows what the core
-    /// has. Once the search is off, the Activity log forgets the subjects it
+    /// has; one to stop the search is then tried again at the next launch,
+    /// unless another is made before. Once the search is off, the Activity log forgets the subjects it
     /// may have from inside encrypted mail. Lists are read again once at the
     /// end, if they changed.
     private func writeSearchChoices() async {
         let service: MailService = self.service
         var written: Bool?
         var isListedAnew: Bool = false
+        var isStillOn: Bool = false
         while let choice = encryption.waitingSearchChoice {
             encryption.waitingSearchChoice = nil
             guard choice != written else {
@@ -71,11 +76,14 @@ extension AppModel {
                     notice = "Could not change the setting: \(ErrorText.describe(error))"
                 }
             }
+            isStillOn = stored && !choice
             if !stored {
                 await activity.forgetLostUndoSubjects()
             }
         }
-        environment.preferences.set(nil, forKey: Self.searchChoiceToWriteKey)
+        if !isStillOn {
+            pendingSearchChoice.save(nil)
+        }
         encryption.searchChoiceRevision += 1
         encryption.searchChoiceWriter = nil
         if isListedAnew {

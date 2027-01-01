@@ -42,6 +42,7 @@ final class EncryptionSettingsTests: XCTestCase {
             environment: AppEnvironment(
                 preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
                 isAppActive: { false }, activateApp: {}, openSettings: { openedSettings.update { $0 += 1 } }),
+            pendingSearchChoice: FilePendingSearchChoice(directory: directory),
             pgpKeys: store
         )
         await model.prepareEncryption()
@@ -64,6 +65,21 @@ final class EncryptionSettingsTests: XCTestCase {
         return KeyPanels(
             chooseFile: { chosen },
             chooseSaveLocation: { name in directory.appendingPathComponent(name) })
+    }
+
+    /// The app started again, with the preferences of the run before.
+    ///
+    /// - Parameters:
+    ///   - service: The core of the data directory.
+    ///   - model: The run before.
+    ///   - folder: The data directory; `nil` for that of the run before.
+    /// - Returns: The model, before `prepareEncryption`.
+    private func restart(over service: FakeMailService, after model: AppModel, in folder: URL? = nil) -> AppModel {
+        let folder: URL = folder ?? directory
+        return AppModel(
+            service: service, secrets: SecretStore(dataDirectory: folder, keychain: { _, _ in nil }),
+            environment: model.environment, pendingSearchChoice: FilePendingSearchChoice(directory: folder),
+            pgpKeys: PgpKeyStore.files(dataDirectory: folder))
     }
 
     /// Wait until a condition holds (background work reached the model).
@@ -297,7 +313,7 @@ final class EncryptionSettingsTests: XCTestCase {
     /// it to the core when that was not enough.
     func testAQuitDoesNotLoseASearchChoice() async {
         for isOver in [true, false] {
-            let (service, store, model) = await makeApp()
+            let (service, _, model) = await makeApp()
             let hold: HeldCall = HeldCall()
             let isFirst: LockedBox<Bool> = LockedBox(true)
             service.encryptionStore.beforeSearchChoice { _ in
@@ -321,13 +337,11 @@ final class EncryptionSettingsTests: XCTestCase {
             // The core as the last run left it.
             let next: FakeMailService = isOver ? service : FakeMailService()
             if !isOver { try? next.setSearchEncryptedMail(on: true) }
-            let restarted: AppModel = AppModel(
-                service: next, secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }),
-                environment: model.environment, pgpKeys: store)
+            let restarted: AppModel = restart(over: next, after: model)
             await restarted.prepareEncryption()
             XCTAssertFalse(next.searchEncryptedMail(), "before any mail is shown")
             XCTAssertFalse(restarted.encryption.searchesEncryptedMail)
-            XCTAssertNil(model.environment.preferences.object(forKey: AppModel.searchChoiceToWriteKey))
+            XCTAssertNil(FilePendingSearchChoice(directory: directory).load())
             hold.release()
             await model.encryption.searchChoiceWriter?.value
         }
@@ -335,19 +349,102 @@ final class EncryptionSettingsTests: XCTestCase {
 
     /// A launch does not wait until all mail is listed again.
     func testALaunchDoesNotWaitForAllMailToBeListedAgain() async {
-        let (service, store, model) = await makeApp()
+        let (service, _, model) = await makeApp()
         let hold: HeldCall = HeldCall()
         service.encryptionStore.beforeSearchChoice { _ in hold.wait() }
-        model.environment.preferences.set(true, forKey: AppModel.searchChoiceToWriteKey)
-        let restarted: AppModel = AppModel(
-            service: service, secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }),
-            environment: model.environment, pgpKeys: store)
+        FilePendingSearchChoice(directory: directory).save(true)
+        let restarted: AppModel = restart(over: service, after: model)
         await restarted.prepareEncryption()
         XCTAssertTrue(restarted.encryption.searchesEncryptedMail)
         XCTAssertFalse(service.searchEncryptedMail())
         hold.release()
         await restarted.encryption.searchChoiceWriter?.value
         XCTAssertTrue(service.searchEncryptedMail())
+    }
+
+    /// It waits for a choice to stop the search, however long the core takes to begin.
+    func testALaunchWaitsUntilTheSearchIsStopped() async throws {
+        let (service, _, model) = await makeApp()
+        try service.setSearchEncryptedMail(on: true)
+        let hold: HeldCall = HeldCall()
+        service.encryptionStore.beforeSearchChoice { _ in hold.wait() }
+        FilePendingSearchChoice(directory: directory).save(false)
+        let restarted: AppModel = restart(over: service, after: model)
+        let isReady: LockedBox<Bool> = LockedBox(false)
+        let launch: Task<Void, Never> = Task {
+            await restarted.prepareEncryption()
+            isReady.update { $0 = true }
+        }
+        await waitUntil { hold.isWaiting }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(isReady.value)
+        hold.release()
+        await launch.value
+        XCTAssertFalse(service.searchEncryptedMail())
+    }
+
+    /// A choice to stop the search that the core could not store is tried
+    /// again at each launch until it can, also when it failed during a quit;
+    /// a later choice takes its place. One to start it is not.
+    func testAFailedOptOutIsTriedAgainAtTheNextLaunch() async throws {
+        let (service, _, model) = await makeApp()
+        try service.setSearchEncryptedMail(on: true)
+        service.encryptionStore.beforeSearchChoice { _ in throw RimuError.Storage(message: "disk") }
+        model.setSearchEncryptedMail(false)
+        let quit: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
+        XCTAssertEqual(quit, .saved)
+        XCTAssertTrue(service.searchEncryptedMail())
+        XCTAssertEqual(FilePendingSearchChoice(directory: directory).load(), false)
+
+        let second: AppModel = restart(over: service, after: model)
+        await second.prepareEncryption()
+        XCTAssertTrue(second.encryption.searchesEncryptedMail, "the checkbox shows what the core has")
+        XCTAssertNotNil(second.notice)
+        service.encryptionStore.beforeSearchChoice { _ in }
+        let third: AppModel = restart(over: service, after: second)
+        await third.prepareEncryption()
+        XCTAssertFalse(service.searchEncryptedMail())
+        XCTAssertFalse(third.encryption.searchesEncryptedMail)
+        await third.encryption.searchChoiceWriter?.value
+        XCTAssertNil(FilePendingSearchChoice(directory: directory).load())
+
+        service.encryptionStore.beforeSearchChoice { _ in throw RimuError.Storage(message: "disk") }
+        third.setSearchEncryptedMail(true)
+        await third.encryption.searchChoiceWriter?.value
+        XCTAssertNil(FilePendingSearchChoice(directory: directory).load())
+    }
+
+    /// A choice waits for the mail it was made for: another data directory
+    /// opened with the same preferences keeps its own.
+    func testAWaitingSearchChoiceStaysWithItsMail() async throws {
+        let other: URL = directory.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        for choice in [true, false] {
+            let (service, _, model) = await makeApp()
+            try service.setSearchEncryptedMail(on: !choice)
+            let hold: HeldCall = HeldCall()
+            service.encryptionStore.beforeSearchChoice { _ in hold.wait() }
+            model.setSearchEncryptedMail(choice)
+            await waitUntil { hold.isWaiting }
+
+            let others: FakeMailService = FakeMailService()
+            try others.setSearchEncryptedMail(on: !choice)
+            let elsewhere: AppModel = restart(over: others, after: model, in: other)
+            await elsewhere.prepareEncryption()
+            await elsewhere.encryption.searchChoiceWriter?.value
+            XCTAssertEqual(others.searchEncryptedMail(), !choice)
+            XCTAssertEqual(elsewhere.encryption.searchesEncryptedMail, !choice)
+            XCTAssertEqual(FilePendingSearchChoice(directory: directory).load(), choice)
+
+            let again: FakeMailService = FakeMailService()
+            try again.setSearchEncryptedMail(on: !choice)
+            let restarted: AppModel = restart(over: again, after: model)
+            await restarted.prepareEncryption()
+            await restarted.encryption.searchChoiceWriter?.value
+            XCTAssertEqual(again.searchEncryptedMail(), choice)
+            hold.release()
+            await model.encryption.searchChoiceWriter?.value
+        }
     }
 
     /// A choice that fails does not touch a later one; when the last one
@@ -359,6 +456,7 @@ final class EncryptionSettingsTests: XCTestCase {
             ([true], 0, false), ([false], 0, false),
         ] {
             let name: String = "\(clicks), \(failing) fails"
+            FilePendingSearchChoice(directory: directory).save(nil)
             let (service, _, model) = await makeApp()
             let hold: HeldCall = HeldCall()
             let count: LockedBox<Int> = LockedBox(0)
@@ -378,6 +476,8 @@ final class EncryptionSettingsTests: XCTestCase {
             XCTAssertEqual(service.encryptionStore.searchChoice(), holds, name)
             XCTAssertEqual(model.encryption.searchesEncryptedMail, holds, name)
             XCTAssertEqual(model.notice != nil, failing == clicks.count - 1, name)
+            XCTAssertEqual(
+                FilePendingSearchChoice(directory: directory).load(), clicks.last == false && holds ? false : nil, name)
         }
     }
 
