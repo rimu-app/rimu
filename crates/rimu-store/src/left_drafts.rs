@@ -246,7 +246,7 @@ impl Store {
                 forward_of.map(|id| id as i64),
                 updated_at,
                 content.encrypt,
-                content.encrypt && content.may_hold_original
+                content.may_hold_original
             ],
         )?;
         for (ord, file) in content.attachments.iter().enumerate() {

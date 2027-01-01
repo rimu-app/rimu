@@ -75,6 +75,8 @@ public final class QuickReplyModel {
     /// with its original, as the core did not give that; it is asked again
     /// before the mode or message changes.
     @ObservationIgnored private(set) var hasUnknownFiles: Bool
+    /// The answer the user was last asked to check files of unknown origin for.
+    @ObservationIgnored private var askedToCheckFor: (mode: QuickReplyMode, targetID: UInt64)?
 
     /// Create a quick reply over a compose model whose Markdown is
     /// `userText` followed by the tail for `original`.
@@ -278,17 +280,37 @@ public final class QuickReplyModel {
     }
 
     /// Whether files that would stay in another answer may have come with
-    /// the encrypted original the draft carries.
+    /// an encrypted original: the one the draft carries, or one that was
+    /// taken out without them.
     private var mayKeepOriginalFiles: Bool {
-        hasUnknownFiles && compose.includedOriginal == nil && compose.sendsEncryptedOriginal
+        hasUnknownFiles && compose.includedOriginal == nil
+            && (compose.sendsEncryptedOriginal || compose.draft.mayHoldOriginal)
             && compose.draft.attachments.contains { !coreAttachmentIDs.contains($0.id) }
     }
 
     /// Whether switching the answer could send files of an encrypted
-    /// original unencrypted with one they were not chosen for. The box must
-    /// stay as it is then; "Remove" takes the original out and asks to check the rest.
+    /// original unencrypted with one they were not chosen for. The box stays
+    /// as it is while the original is in it. Once "Remove" took that out, the
+    /// files go along if the user approves them (`approvesFiles`).
     var exposesOriginalFilesElsewhere: Bool {
         mayKeepOriginalFiles && !compose.draft.encrypts
+    }
+
+    /// Whether the user approved that files of unknown origin go to another
+    /// answer: the first time it is asked for, a note asks to check them, and
+    /// asking for the same answer again is the approval.
+    ///
+    /// - Parameters:
+    ///   - mode: The mode asked for.
+    ///   - targetID: The message to answer.
+    /// - Returns: `false` the first time.
+    func approvesFiles(in mode: QuickReplyMode, to targetID: UInt64) -> Bool {
+        if let asked = askedToCheckFor, asked == (mode, targetID) {
+            return true
+        }
+        askedToCheckFor = (mode, targetID)
+        compose.additionFailed(EncryptedOriginalText.checkRest)
+        return false
     }
 
     /// Open the box and give the body the keyboard.
@@ -528,8 +550,8 @@ public final class QuickReplyModel {
     /// choice for the new kind of mail. An encrypted original the user put
     /// in is left out again, with its files. When it is not known which
     /// those are, all stay, and the lock then opens only after the user
-    /// checked them; with an open lock the caller does not switch at all
-    /// (`exposesOriginalFilesElsewhere`). A closed lock stays closed: an
+    /// checked them; with an open lock the caller switches only if the user
+    /// approved them (`exposesOriginalFilesElsewhere`). A closed lock stays closed: an
     /// answer that was to be encrypted never stops being that by itself.
     ///
     /// - Parameters:
@@ -549,6 +571,7 @@ public final class QuickReplyModel {
         let own: [ComposeAttachment] = compose.draft.attachments.filter { !gone.contains($0.id) }
         let mayKeepOriginals: Bool = mayKeepOriginalFiles
         hasUnknownFiles = false
+        askedToCheckFor = nil
         compose.includedOriginal = nil
         compose.originalChoices += 1
         coreAttachmentIDs = Set(fresh.attachments.map(\.id))
@@ -570,7 +593,7 @@ public final class QuickReplyModel {
             fresh, from: compose.draft, attachments: fresh.attachments + own,
             markdown: QuickReplyText.join(user: userText, tail: tail(adding: adds)), addsSignature: adds)
         switched.encrypts = switched.encrypts || staysLocked
-        switched.mayHoldOriginal = switched.mayHoldOriginal || (mayKeepOriginals && switched.encrypts)
+        switched.mayHoldOriginal = switched.encrypts && (switched.mayHoldOriginal || mayKeepOriginals)
         compose.draft = switched
         if mayKeepOriginals {
             compose.wasAskedToCheck = false

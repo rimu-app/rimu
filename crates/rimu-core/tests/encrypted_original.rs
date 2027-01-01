@@ -277,9 +277,13 @@ fn an_encrypted_draft_that_may_hold_an_original_is_marked_until_the_lock_is_open
     assert!(open_server_draft(&mut there, PGP_HTML).may_hold_original);
     let id = there.core.store().save_draft(None, &opened, 2).unwrap();
     assert!(there.core.store().draft(id).unwrap().may_hold_original);
-    // An open lock ends it.
-    let id = there.core.store().save_draft(Some(id), &DraftContent { encrypt: false, ..opened.clone() }, 3).unwrap();
-    assert!(!there.core.store().draft(id).unwrap().may_hold_original);
+    // The editor ends it when the lock is opened. A readable draft can have
+    // it too, when its original was taken out without knowing its files.
+    for may_hold_original in [true, false] {
+        let readable = DraftContent { encrypt: false, may_hold_original, ..opened.clone() };
+        there.core.store().save_draft(Some(id), &readable, 3).unwrap();
+        assert_eq!(there.core.store().draft(id).unwrap().may_hold_original, may_hold_original);
+    }
     // Mail that was never encrypted is not marked.
     let plain = b"From: reader@rimu.example\r\nTo: a@x.io\r\nMessage-ID: <p@x.io>\r\n\r\n> Lunch?\r\n\r\nYes\r\n";
     let opened = open_server_draft(&mut there, plain);

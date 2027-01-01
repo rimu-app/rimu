@@ -103,7 +103,9 @@ public struct ComposeDraft: Equatable, Sendable {
     /// Whether the text, subject or files may hold parts of an encrypted
     /// original that nothing tells apart from what the user added: the lock
     /// is then opened only after the user was asked to check them
-    /// (`ComposeModel.openLock`). The core keeps it while `encrypts` is on.
+    /// (`ComposeModel.openLock`). With an open lock it is one whose original
+    /// was taken out without knowing its files: they do not go to another
+    /// answer unasked (`QuickReplyModel.approvesFiles`).
     public var mayHoldOriginal: Bool = false
 
     /// Create a draft.

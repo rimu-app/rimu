@@ -19,6 +19,8 @@ private enum RetargetOutcome {
     case applied
     /// The core could not make the draft (reported); the box is as it was.
     case failed
+    /// The user has to check the files first, and a note in the box says so; the box is as it was.
+    case needsCheck
     /// A later choice, Esc, Send, Undo or leaving came first; the box is as those left it.
     case superseded
 }
@@ -430,6 +432,10 @@ extension AppModel {
             // The box answers another message than the one asked for: it
             // stays as it is, and gets nothing of what was typed.
             return
+        case .needsCheck:
+            // It opens as it is: the note about the files is in it.
+            editors.opensAnother()
+            present(quick)
         case .superseded:
             // Esc closed the box meanwhile, or a later request opens it.
             return
@@ -825,8 +831,14 @@ extension AppModel {
         }
         quick.recognizeOriginalFiles(try? originalFiles?.get())
         var outcome: Result<DraftInfo, Error> = read
-        if quick.exposesOriginalFilesElsewhere, case .failure(let error) = originalFiles {
-            outcome = .failure(error)
+        if quick.exposesOriginalFilesElsewhere, case .success = read {
+            if quick.compose.sendsEncryptedOriginal {
+                if case .failure(let error) = originalFiles {
+                    outcome = .failure(error)
+                }
+            } else if !quick.approvesFiles(in: mode, to: target) {
+                return .needsCheck
+            }
         }
         switch outcome {
         case .success(let info):
@@ -936,12 +948,13 @@ extension AppModel {
     ///
     /// - Parameter quick: The quick reply.
     /// - Returns: The files of the core's draft and, when the box carries an
-    ///   encrypted original, of that; or why either cannot be read.
+    ///   encrypted original or may hold files of one, of that; or why either
+    ///   cannot be read.
     private func originalFiles(of quick: QuickReplyModel) async -> Result<[DraftFile], Error> {
         let service: MailService = self.service
         let target: UInt64 = quick.targetID
         let kind: AnswerKind = quick.mode.answerKind
-        let carriesEncrypted: Bool = quick.compose.sendsEncryptedOriginal
+        let carriesEncrypted: Bool = quick.compose.sendsEncryptedOriginal || quick.compose.draft.mayHoldOriginal
         do {
             let fresh: DraftInfo = try await quickReplyDraft(quick.mode, to: target).get()
             guard carriesEncrypted else {
@@ -1118,7 +1131,7 @@ extension AppModel {
                 original: original ?? "", userText: user ?? info.markdown, isOpen: false, hasTail: user != nil,
                 coreAttachmentIDs: QuickReplyModel.originalAttachments(
                     among: model.draft.attachments, from: fresh?.attachments ?? []),
-                hasUnknownFiles: fresh == nil || (carriesEncrypted && included == nil)))
+                hasUnknownFiles: fresh == nil || info.mayHoldOriginal || (carriesEncrypted && included == nil)))
     }
 
     /// What a new quick reply would start with, as it reads after a save and

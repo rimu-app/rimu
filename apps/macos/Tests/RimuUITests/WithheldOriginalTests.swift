@@ -48,6 +48,18 @@ final class WithheldOriginalTests: XCTestCase {
         quick.compose.draft.attachments.map(\.filename)
     }
 
+    /// Send the open quick reply.
+    ///
+    /// - Parameters:
+    ///   - app: The app.
+    ///   - service: Its fake.
+    /// - Returns: What the core was given to send.
+    private func send(_ app: AppModel, _ service: FakeMailService) async throws -> DraftInfo {
+        await app.sendQuickReply()
+        try await QuickReplyFixtures.waitUntil { !service.sentDrafts.isEmpty }
+        return try XCTUnwrap(service.sentDrafts.last)
+    }
+
     // MARK: An original that is being read
 
     /// Ask for the original of a readable reply, change the reply while it
@@ -106,7 +118,7 @@ final class WithheldOriginalTests: XCTestCase {
     func testAnOriginalDoesNotComeBackAfterTheLockWasOpened() async throws {
         for mode in [QuickReplyMode.reply, .forward] {
             let service: FakeMailService = makeService()
-            let (_, quick) = try await makeBox(service, mode)
+            let (app, quick) = try await makeBox(service, mode)
             quick.compose.draft.to = "ann@example.net, "
             quick.setUserText("FYI")
             let hold: HeldCall = HeldCall()
@@ -127,12 +139,19 @@ final class WithheldOriginalTests: XCTestCase {
 
             XCTAssertNil(quick.compose.draft.quoted, "\(mode)")
             XCTAssertEqual(files(quick), [], "\(mode)")
-            XCTAssertFalse(quick.compose.draft.subject.contains("Message 1"), "\(mode)")
+            let generic: String = mode == .reply ? "Re: Encrypted message" : "Fwd: Encrypted message"
+            XCTAssertEqual(quick.compose.draft.subject, generic)
             await quick.compose.saveNow()
             let saved: DraftInfo = try XCTUnwrap(service.drafts().first.flatMap { service.savedDraft($0.id) })
             XCTAssertTrue(!saved.encrypt && saved.quoted == nil && saved.attachments.isEmpty, "\(mode)")
+            XCTAssertEqual(saved.subject, generic)
             await quick.toggleEncryptedOriginal()
             XCTAssertTrue(quick.compose.sendsEncryptedOriginal, "asked for anew: \(mode)")
+            XCTAssertEqual(quick.compose.draft.subject, mode == .reply ? "Re: Subject 1" : "Fwd: Subject 1")
+            await quick.toggleEncryptedOriginal()
+            let sent: DraftInfo = try await send(app, service)
+            XCTAssertTrue(!sent.encrypt && sent.quoted == nil && sent.attachments.isEmpty, "\(mode)")
+            XCTAssertEqual(sent.subject, generic)
         }
     }
 
@@ -216,7 +235,7 @@ final class WithheldOriginalTests: XCTestCase {
 
     /// A readable forward with the original in it does not become another
     /// answer while its files cannot be told apart: they were chosen for this
-    /// one. With the original taken out the user was asked to check the rest.
+    /// one.
     func testAReadableForwardStaysOneWhileItsFilesAreOfUnknownOrigin() async throws {
         for error in [RimuError.NotFound(message: "not now"), nil] {
             let service: FakeMailService = makeService()
@@ -242,13 +261,84 @@ final class WithheldOriginalTests: XCTestCase {
                 XCTAssertEqual(quick.compose.draft, before)
                 XCTAssertTrue(app.notice?.hasPrefix("Could not start the reply: ") == true, app.notice ?? "no notice")
             }
-            guard error != nil else { continue }
-            await quick.toggleEncryptedOriginal()
-            XCTAssertEqual(quick.compose.attachmentNotice, "Check the subject and attachments")
+        }
+    }
+
+    /// A readable forward whose original was taken out while nobody could
+    /// tell its files.
+    ///
+    /// - Parameter service: The fake; it cannot give the original afterwards.
+    /// - Returns: The app and the forward.
+    private func makeForwardWithFilesLeft(_ service: FakeMailService) async throws -> (AppModel, QuickReplyModel) {
+        let (_, first) = try await makeBox(service, .forward)
+        first.setUserText("FYI")
+        first.compose.attach([IncomingFile(filename: "mine.txt", mime: "text/plain", data: Data("mine".utf8))])
+        await first.toggleEncryptedOriginal()
+        await first.compose.saveNow()
+        service.encryptionStore.onOriginal { throw RimuError.NotFound(message: "not now") }
+        let (app, quick) = try await makeBox(service, nil)
+        await quick.toggleEncryptedOriginal()
+        XCTAssertEqual(quick.compose.attachmentNotice, "Check the subject and attachments")
+        XCTAssertNil(quick.compose.draft.quoted)
+        XCTAssertEqual(files(quick), ["mine.txt", "terms.txt"])
+        return (app, quick)
+    }
+
+    /// Files left by a removal are told apart before they go to somebody
+    /// else, as soon as that is possible, also after the draft was saved and opened again.
+    func testFilesLeftByARemovalDoNotGoToAnotherAnswer() async throws {
+        for isOpenedAgain in [false, true] {
+            let service: FakeMailService = makeService()
+            var (app, quick) = try await makeForwardWithFilesLeft(service)
+            if isOpenedAgain {
+                await quick.compose.saveNow()
+                (app, quick) = try await makeBox(service, nil)
+                XCTAssertEqual(quick.mode, .forward)
+            }
+            service.encryptionStore.onOriginal(nil)
             await app.setQuickReplyMode(.reply)
             XCTAssertEqual(quick.mode, .reply)
-            XCTAssertEqual(files(quick), ["mine.txt", "terms.txt"], "what the user left in")
+            let sent: DraftInfo = try await send(app, service)
+            XCTAssertEqual(sent.attachments.map(\.filename), ["mine.txt"], "opened again: \(isOpenedAgain)")
+            XCTAssertEqual(sent.subject, "Re: Encrypted message")
+            XCTAssertFalse(sent.encrypt || sent.mayHoldOriginal)
         }
+    }
+
+    /// While that is not possible, they go along only when the user asks for
+    /// the same answer again after the note to check them.
+    func testFilesLeftByARemovalGoToAnotherAnswerOnlyWhenApproved() async throws {
+        let service: FakeMailService = makeService()
+        let (app, quick) = try await makeForwardWithFilesLeft(service)
+        for mode in [QuickReplyMode.reply, .replyAll] {
+            let before: ComposeDraft = quick.compose.draft
+            quick.compose.attachmentNotice = nil
+            await app.setQuickReplyMode(mode)
+            XCTAssertEqual(quick.mode, .forward, "\(mode) was not asked for before")
+            XCTAssertEqual(quick.compose.draft, before)
+            XCTAssertNotNil(quick.compose.attachmentNotice)
+        }
+        // The same with the shortcut, which opens the closed box to show the note.
+        app.closeQuickReply()
+        await app.openQuickReply(.reply)
+        XCTAssertEqual(quick.mode, .forward)
+        XCTAssertTrue(quick.isOpen)
+        await app.setQuickReplyMode(.reply)
+        XCTAssertEqual(quick.mode, .reply)
+        XCTAssertEqual(files(quick), ["mine.txt", "terms.txt"])
+        XCTAssertFalse(quick.compose.draft.mayHoldOriginal)
+    }
+
+    /// Included again, the original has its files once, and takes all of them out again.
+    func testIncludingAgainAfterARemovalThatLeftFiles() async throws {
+        let service: FakeMailService = makeService()
+        let (_, quick) = try await makeForwardWithFilesLeft(service)
+        service.encryptionStore.onOriginal(nil)
+        await quick.toggleEncryptedOriginal()
+        XCTAssertEqual(files(quick), ["mine.txt", "terms.txt", "plan.png"])
+        await quick.toggleEncryptedOriginal()
+        XCTAssertEqual(files(quick), ["mine.txt"])
+        XCTAssertEqual(quick.compose.draft.subject, "Fwd: Encrypted message")
     }
 
     // MARK: A draft from another Mac

@@ -63,8 +63,8 @@ pub struct DraftContent {
     pub encrypt: bool,
     /// Whether the text, subject or files may hold parts of an encrypted
     /// original that nothing tells apart from what the writer added. The lock
-    /// of such a draft is opened only after the writer was asked to check.
-    /// Kept only while `encrypt` is on.
+    /// of such a draft is opened only after the writer was asked to check. A
+    /// readable one is known as such only on this Mac.
     pub may_hold_original: bool,
 }
 
@@ -804,7 +804,7 @@ pub(crate) fn write_draft(
             content.quoted.as_ref().map(|quoted| quoted.text.as_str()),
             content.adds_signature,
             content.encrypt,
-            content.encrypt && content.may_hold_original
+            content.may_hold_original
         ],
     )?;
     let mut insert = tx.prepare_cached(
@@ -876,7 +876,7 @@ fn same_as_stored(tx: &Transaction<'_>, id: DraftId, content: &DraftContent, has
                 content.adds_signature,
                 same_footer_as_unchosen(tx, content)?,
                 content.encrypt,
-                content.encrypt && content.may_hold_original
+                content.may_hold_original
             ],
             |row| row.get(0),
         )

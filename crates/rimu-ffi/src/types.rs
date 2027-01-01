@@ -828,8 +828,9 @@ pub struct DraftInfo {
     #[uniffi(default = false)]
     pub encrypt: bool,
     /// Whether the text, subject or files may hold parts of an encrypted
-    /// original that nothing tells apart from what the writer added. The editor asks to check them before it stops
-    /// encrypting. Kept only while [`DraftInfo::encrypt`] is on.
+    /// original that nothing tells apart from what the writer added. The
+    /// editor asks to check them before it stops encrypting, or before the
+    /// files of a readable draft go to somebody else.
     #[uniffi(default = false)]
     pub may_hold_original: bool,
 }

@@ -103,6 +103,13 @@ extension ComposeModel {
             }
             let files: [ComposeAttachment] = original.attachments.map(ComposeAttachment.init(file:))
             var updated: ComposeDraft = draft
+            if updated.mayHoldOriginal {
+                // Files of it that an earlier removal could not tell: they are known now.
+                let left: Set<UUID> = QuickReplyModel.originalAttachments(
+                    among: updated.attachments, from: original.attachments)
+                updated.attachments.removeAll { left.contains($0.id) }
+                updated.mayHoldOriginal = updated.encrypts
+            }
             updated.quoted = original.quoted
             updated.attachments += files
             if updated.subject == original.withheldSubject {
@@ -117,7 +124,8 @@ extension ComposeModel {
     /// with its files, and its subject unless the user wrote another. For a
     /// draft opened again the core is asked what came with the original;
     /// when it cannot say, or the message answered is gone, the original
-    /// goes and a note asks to check the rest. Nothing happens when another
+    /// goes, a note asks to check the rest, and the draft is marked as one
+    /// that may hold parts of it, also when it is not encrypted. Nothing happens when another
     /// choice was made about the original while the core was asked.
     ///
     /// - Parameter openingLock: Whether the message stops being encrypted by
@@ -149,7 +157,7 @@ extension ComposeModel {
             }
         }
         if included == nil {
-            updated.mayHoldOriginal = updated.encrypts
+            updated.mayHoldOriginal = true
         } else if openingLock, !updated.mayHoldOriginal {
             updated.encrypts = false
         }
