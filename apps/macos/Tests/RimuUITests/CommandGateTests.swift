@@ -380,12 +380,13 @@ final class CommandGateTests: XCTestCase {
         ],
         "the app itself": [
             "applyAppearance", "quitWork", "returnedToApp", "receiveMail", "focusRequestHandled", "listKeyboardChanged",
-            "trackActivityWindow", "searchCaretMoved", "searchFocusChanged", "dismissNotice",
+            "trackActivityWindow", "searchCaretMoved", "searchFocusChanged", "dismissNotice", "mainWindowOpened",
+            "closeQuickLook", "quickLookWindowClosed",
         ],
         "only tells or loads something": [
             "accountIndex", "accountName", "canManageFolders", "canPerform", "currentTitle", "isDraft", "isMessageFile",
             "isSmartRowSelected", "labelChips", "loadLabels", "loadTrashContents", "outboxPhase", "outgoingImageLoader", "outgoingMessage",
-            "outgoingSender", "outgoingStatus", "remoteContent", "rowAccessibilityActions", "smartRowCount",
+            "outgoingSender", "outgoingStatus", "quickLookFile", "remoteContent", "rowAccessibilityActions", "smartRowCount",
             "subjectInPlaceOfRow", "translation", "translationNote", "unavailableReason",
         ],
     ]

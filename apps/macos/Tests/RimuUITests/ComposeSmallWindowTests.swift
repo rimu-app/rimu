@@ -279,6 +279,10 @@ final class ComposeSmallWindowTests: XCTestCase {
             XCTAssertEqual(inputs(in: view)[position].shown.height, inputs(in: view)[position].view.frame.height, accuracy: 0.5, "\(field)")
         }
 
+        // The first screen is the main display.
+        guard CGDisplayIsAsleep(CGMainDisplayID()) == 0 else {
+            throw XCTSkip("the display is off or asleep, and a scroll view does not scroll on it")
+        }
         // The rows follow an event a little later, and on a busy Mac one can get lost.
         for _ in 0..<40 where scroll.contentView.bounds.minY > 0.5 {
             try scroll.scrollToTopAsUser()

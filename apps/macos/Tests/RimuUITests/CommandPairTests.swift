@@ -52,13 +52,17 @@ class CommandPairTestCase: XCTestCase {
         /// A step waits for no mark: the conversation it comes to is read
         /// by then, and is marked unread after that.
         case stepToWhatIsBeingMarked
+        /// Copying as Markdown waits for no command and none waits for it:
+        /// the bar tells of the one that is done last.
+        case copyInItsOwnTime
 
         /// Whether it occurs in every run; the others depend on which is done first.
         var isCertain: Bool {
             switch self {
             case .clickInAListThatGoes, .undoOfSelectAll:
                 return true
-            case .lateReason, .resultsReadAgain, .printJobs, .markWhileOpening, .stepToWhatIsBeingMarked:
+            case .lateReason, .resultsReadAgain, .printJobs, .markWhileOpening, .stepToWhatIsBeingMarked,
+                .copyInItsOwnTime:
                 return false
             }
         }
@@ -95,6 +99,9 @@ class CommandPairTestCase: XCTestCase {
                 return opening.contains(first) && marks.contains(second) && line.hasPrefix("open")
             case .stepToWhatIsBeingMarked:
                 return marks.contains(first) && [.next, .previous].contains(second) && line.hasPrefix("message")
+            case .copyInItsOwnTime:
+                let copying: [MailCommand] = [.copyMessageMarkdown, .copyConversationMarkdown]
+                return (copying.contains(first) || copying.contains(second)) && line.hasPrefix("bar")
             }
         }
     }
