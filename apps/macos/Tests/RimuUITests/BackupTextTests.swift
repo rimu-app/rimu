@@ -168,6 +168,13 @@ final class BackupTextTests: XCTestCase {
             "Rimu backup 2026-12-25.rimubackup")
     }
 
+    /// The save panel names the private mail a backup holds and what it leaves out.
+    func testExportNote() {
+        XCTAssertEqual(
+            BackupText.exportNote,
+            "Not encrypted. Includes drafts and unsent mail, but no passwords or downloaded mail.")
+    }
+
     /// The banner about held messages, for one and for more.
     func testHeldBanner() {
         XCTAssertEqual(

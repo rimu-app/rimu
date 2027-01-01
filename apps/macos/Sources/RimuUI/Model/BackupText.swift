@@ -198,7 +198,7 @@ enum BackupText {
     }
 
     /// What the save panel of an export says about the file.
-    static let exportNote: String = "Not encrypted. Passwords and downloaded mail are not included."
+    static let exportNote: String = "Not encrypted. Includes drafts and unsent mail, but no passwords or downloaded mail."
 
     /// The name an export starts with: "Rimu backup 2026-12-25.rimubackup".
     ///
