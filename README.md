@@ -182,8 +182,8 @@ Other remote images are blocked until you choose "Load once" or "Always for this
 sender". A tracker that Rimu does not recognize loads with them.
 
 A sender's address can be forged. So "Always" applies only when your mail
-provider confirms the sender, and never in Spam. On servers that Rimu does not
-know, it never applies ([more](docs/architecture.md#rendering)).
+provider confirms the sender, and never in Spam or encrypted mail. On servers
+that Rimu does not know, it never applies ([more](docs/architecture.md#rendering)).
 
 ## Themes
 

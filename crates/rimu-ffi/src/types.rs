@@ -629,7 +629,8 @@ pub struct RenderedBody {
     /// Empty when the message has no usable `From` address.
     pub sender: String,
     /// Whether "Always for this sender" can apply to this message, and if
-    /// not, why. Offer the link only for `Verified`. A sender with an
+    /// not, why. Offer the link only for `Verified`, and not when
+    /// `only_on_request` is set. A sender with an
     /// "always" rule whose message is not `Verified` stays blocked
     /// (`remote` is `Blocked`, or `LoadedOnce` after "Load once").
     pub sender_trust: SenderTrust,
@@ -653,6 +654,11 @@ pub struct RenderedBody {
     /// may be offered.
     #[uniffi(default = false)]
     pub is_self_contained: bool,
+    /// True when no "always" rule loads remote content in this message,
+    /// whatever `sender_trust` says, because it was encrypted. Offer only
+    /// "Load once" then.
+    #[uniffi(default = false)]
+    pub only_on_request: bool,
 }
 
 /// How much of the sender's design a rendered message keeps.
@@ -754,6 +760,7 @@ impl From<rimu_core::RenderedMessage> for RenderedBody {
             is_html: rendered.is_html,
             simplified: rendered.simplified,
             is_self_contained: rendered.is_self_contained,
+            only_on_request: rendered.only_on_request,
         }
     }
 }

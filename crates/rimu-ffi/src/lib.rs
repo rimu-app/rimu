@@ -2514,6 +2514,13 @@ mod tests {
             (types::RemoteLoading::Blocked, SenderTrust::Junk)
         );
         assert_eq!(rimu.render_message(forged, true).unwrap().remote, types::RemoteLoading::LoadedOnce);
+
+        // So does what encryption adds to it.
+        let mut rendered = rimu.core.render_message(verified, false).unwrap();
+        for only_on_request in [false, true] {
+            rendered.only_on_request = only_on_request;
+            assert_eq!(types::RenderedBody::from(rendered.clone()).only_on_request, only_on_request);
+        }
     }
 
     #[test]

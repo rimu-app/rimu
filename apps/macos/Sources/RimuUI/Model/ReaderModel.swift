@@ -893,7 +893,9 @@ public final class ReaderModel {
     /// message again: Load once allows remote content for this message only,
     /// Block again takes that back, Always for this sender and Stop set or
     /// clear the sender's rule in the core (other shown messages from the same
-    /// sender are rendered again too, and Stop also blocks this one).
+    /// sender are rendered again too, and Stop also blocks this one). Always
+    /// does nothing for a message that no rule applies to: a Retry can come
+    /// after the message was decrypted.
     ///
     /// - Parameters:
     ///   - action: The link.
@@ -908,6 +910,9 @@ public final class ReaderModel {
             remoteAllowed.remove(id)
             await render(id, withDetails: false)
         case .alwaysForSender:
+            guard renderedBody(of: id)?.onlyOnRequest != true else {
+                return
+            }
             try await setSenderRule(for: id, always: true)
         case .stop:
             remoteAllowed.remove(id)
@@ -952,10 +957,18 @@ public final class ReaderModel {
     /// - Parameter id: The message.
     /// - Returns: The address, or `nil` when the message is not rendered.
     private func renderedSender(of id: UInt64) -> String? {
+        renderedBody(of: id)?.sender
+    }
+
+    /// A message's body, as the core rendered it.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The body, or `nil` when the message is not rendered.
+    private func renderedBody(of id: UInt64) -> RenderedBody? {
         guard case .loaded(let body) = state.messages.first(where: { $0.id == id })?.body else {
             return nil
         }
-        return body.sender
+        return body
     }
 
     /// Reload the shown conversation after a background change, keeping what

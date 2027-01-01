@@ -61,6 +61,11 @@ pub struct RenderedMessage {
     pub sender: Option<String>,
     /// Whether an "always" rule for the sender applies to this message.
     pub sender_trust: SenderTrust,
+    /// Whether no "always" rule loads remote content in this message,
+    /// whoever sent it: it was encrypted. What may load then loads for one
+    /// rendering at the user's request. `false` for a plain-text body, which
+    /// has no remote content.
+    pub only_on_request: bool,
     /// How the body is shown when the app is dark.
     pub dark_mode: DarkModeBody,
     /// Whether the message's body is HTML (it can be simplified); `false`
@@ -490,6 +495,10 @@ impl Core {
                     remote,
                     sender,
                     sender_trust,
+                    only_on_request: match limit {
+                        RemoteLimit::None => false,
+                        RemoteLimit::OnRequest | RemoteLimit::Never => true,
+                    },
                     dark_mode: match rendered.color_support {
                         ColorSupport::DeclaresDark | ColorSupport::Unstyled => DarkModeBody::FollowsApp,
                         ColorSupport::LightOnly => DarkModeBody::LightPaper,
@@ -517,6 +526,7 @@ impl Core {
                 remote: RemoteState::Blocked,
                 sender: None,
                 sender_trust: SenderTrust::NoSender,
+                only_on_request: false,
                 dark_mode: DarkModeBody::FollowsApp,
                 is_html: false,
                 simplified: false,

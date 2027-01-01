@@ -357,6 +357,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var remoteByID: [UInt64: (images: UInt32, trackers: UInt32, sender: String)] = [:]
     /// Sender trust per message; without an entry `.verified`, or `.noSender` without a sender.
     private var senderTrustByID: [UInt64: SenderTrust] = [:]
+    /// Messages no sender's rule applies to, as encrypted mail (rendered with `onlyOnRequest`).
+    private var onlyOnRequestIDs: Set<UInt64> = []
     /// Messages whose HTML declares no dark support (rendered with `needsLightPaper`).
     private var lightPaperIDs: Set<UInt64> = []
     /// Senders whose remote content always loads.
@@ -623,6 +625,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - id: The message.
     func setSenderTrust(_ trust: SenderTrust, for id: UInt64) {
         locked { senderTrustByID[id] = trust }
+    }
+
+    /// Mark a message as encrypted mail: no sender's rule loads its remote content.
+    ///
+    /// - Parameter id: The message.
+    func setOnlyOnRequest(_ id: UInt64) {
+        locked { _ = onlyOnRequestIDs.insert(id) }
     }
 
     /// Mark a message as light-only HTML: its rendering then has `needsLightPaper` set.
@@ -1569,7 +1578,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.renderMessage(messageId:allowRemote:)`.
     ///
     /// - Returns: A tiny document with the message's remote content counts; an
-    ///   always-rule for a verified sender wins over `allowRemote`, as in the core.
+    ///   always-rule for a verified sender wins over `allowRemote`, as in the
+    ///   core, unless the message loads only on request.
     func renderMessage(messageId: UInt64, allowRemote: Bool) throws -> RenderedBody {
         locked { renderHook }?(messageId)
         return try recordThrowing("renderMessage") {
@@ -1580,7 +1590,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             let remote = remoteByID[messageId] ?? (images: 0, trackers: 0, sender: "")
             let trust: SenderTrust = senderTrustByID[messageId] ?? (remote.sender.isEmpty ? .noSender : .verified)
             let state: RemoteLoading
-            if trust == .verified && !remote.sender.isEmpty && alwaysSenders.contains(remote.sender) {
+            let onlyOnRequest: Bool = onlyOnRequestIDs.contains(messageId)
+            if !onlyOnRequest && trust == .verified && !remote.sender.isEmpty && alwaysSenders.contains(remote.sender) {
                 state = .alwaysForSender
             } else {
                 state = allowRemote ? .loadedOnce : .blocked
@@ -1589,7 +1600,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 document: documentsByID[messageId] ?? "<p>Body \(messageId)</p>", hasRemoteContent: remote.images > 0, remoteImages: remote.images,
                 trackers: remote.trackers, trackerNames: [], blockedTrackers: [], remote: state, sender: remote.sender,
                 senderTrust: trust, needsLightPaper: lightPaperIDs.contains(messageId),
-                isHtml: !plainTextIDs.contains(messageId))
+                isHtml: !plainTextIDs.contains(messageId), onlyOnRequest: onlyOnRequest)
         }
     }
 

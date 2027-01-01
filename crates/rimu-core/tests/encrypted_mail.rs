@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use rimu_core::{
     generate_pgp_key, import_pgp_key, Core, EncryptionKind, EncryptionStatus, KeyWrap, PgpImportError, RemoteState,
-    SharedSmimeIdentity, SigningStatus, SigningUnchecked, SmimeIdentity, SystemSearchDoc, ENCRYPTED_PREVIEW,
+    SenderTrust, SharedSmimeIdentity, SigningStatus, SigningUnchecked, SmimeIdentity, SystemSearchDoc,
+    ENCRYPTED_PREVIEW,
 };
 use rimu_model::DocId;
 use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, MessageSummary};
@@ -672,7 +673,9 @@ fn decrypted_mail_loads_remote_content_only_when_asked_and_only_with_an_integrit
         b"From: Anna Petrova <anna@petrova.example>\r\nSubject: Plan\r\nContent-Type: text/html\r\n\r\n\
           <p>Plan</p><img src=\"https://petrova.example/plan.png\" width=\"600\" height=\"400\">\r\n",
     ));
-    assert_eq!(f.core.render_message(plain, false).unwrap().remote, RemoteState::AlwaysForSender);
+    let rendered = f.core.render_message(plain, false).unwrap();
+    assert_eq!(rendered.remote, RemoteState::AlwaysForSender);
+    assert!(!rendered.only_on_request);
 
     // OpenPGP and S/MIME with AES-GCM: only on request.
     for sample in [PGP_HTML, SMIME_HTML_GCM] {
@@ -680,9 +683,12 @@ fn decrypted_mail_loads_remote_content_only_when_asked_and_only_with_an_integrit
         let rendered = f.core.render_message(doc, false).unwrap();
         assert_eq!(rendered.remote, RemoteState::Blocked);
         assert!(rendered.has_remote_content);
+        assert_eq!(rendered.sender_trust, SenderTrust::Verified);
+        assert!(rendered.only_on_request, "the rule is not offered, whoever the sender is");
         assert!(!rendered.document.contains("https://petrova.example/plan.png"));
         let loaded = f.core.render_message(doc, true).unwrap();
         assert_eq!(loaded.remote, RemoteState::LoadedOnce);
+        assert!(loaded.only_on_request);
         assert!(loaded.document.contains("https://petrova.example/plan.png"));
     }
 
@@ -692,6 +698,7 @@ fn decrypted_mail_loads_remote_content_only_when_asked_and_only_with_an_integrit
         let rendered = f.core.render_message(doc, asked).unwrap();
         assert_eq!(rendered.remote, RemoteState::Blocked);
         assert!(!rendered.has_remote_content, "nothing is offered");
+        assert!(rendered.only_on_request);
         assert!(!rendered.is_self_contained, "but there is something that must not load");
         assert!(rendered.document.contains("The plan is in the picture."));
         assert!(!rendered.document.contains("https://petrova.example/plan.png"));

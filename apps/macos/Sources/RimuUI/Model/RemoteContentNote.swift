@@ -74,8 +74,9 @@ public struct RemoteContentWhy: Equatable, Sendable {
 /// "Always for this sender" needs a known sender whose message is verified
 /// (`senderTrust`). For a sender that is not verified, or a message in Junk,
 /// the (i) button stands in its place (States "Blocked unverified" and
-/// "Loaded once unverified"). Counts take the singular
-/// at one; a count of zero leaves its part out.
+/// "Loaded once unverified"). Encrypted mail never loads by a sender's rule
+/// (`isOnlyOnRequest`), so neither stands there, as for a message without a
+/// sender. Counts take the singular at one; a count of zero leaves its part out.
 ///
 /// With vendor names (Figma 201:24071) the tracker count moves out of the
 /// summary, which then ends in " ·", into an accent link that opens the
@@ -96,6 +97,9 @@ public struct RemoteContentNote: Equatable, Sendable {
     public let sender: String
     /// Whether "Always for this sender" can apply to the message, and if not, why.
     public let senderTrust: SenderTrust
+    /// Whether the message loads remote content only when asked each time,
+    /// never by a sender's rule (encrypted mail).
+    public let isOnlyOnRequest: Bool
     /// Vendors of the known trackers, distinct, in order of first appearance.
     public let trackerNames: [String]
     /// Each distinct (vendor, host) among the removed trackers, for the popover.
@@ -118,11 +122,13 @@ public struct RemoteContentNote: Equatable, Sendable {
     ///   - trackers: Trackers stripped.
     ///   - sender: The sender's address.
     ///   - senderTrust: Whether "Always for this sender" can apply; verified unless given.
+    ///   - isOnlyOnRequest: Whether no sender's rule loads the message's remote content; `false` unless given.
     ///   - trackerNames: The distinct vendors, in order of first appearance.
     ///   - blockedTrackers: The distinct (vendor, host) pairs removed.
     public init(
         remote: RemoteLoading, hasRemoteContent: Bool, remoteImages: UInt32, trackers: UInt32, sender: String,
-        senderTrust: SenderTrust = .verified, trackerNames: [String] = [], blockedTrackers: [BlockedTracker] = []
+        senderTrust: SenderTrust = .verified, isOnlyOnRequest: Bool = false, trackerNames: [String] = [],
+        blockedTrackers: [BlockedTracker] = []
     ) {
         self.remote = remote
         self.hasRemoteContent = hasRemoteContent
@@ -130,6 +136,7 @@ public struct RemoteContentNote: Equatable, Sendable {
         self.trackers = trackers
         self.sender = sender
         self.senderTrust = senderTrust
+        self.isOnlyOnRequest = isOnlyOnRequest
         self.trackerNames = trackerNames
         self.blockedTrackers = blockedTrackers
     }
@@ -140,8 +147,8 @@ public struct RemoteContentNote: Equatable, Sendable {
     public init(body: RenderedBody) {
         self.init(
             remote: body.remote, hasRemoteContent: body.hasRemoteContent, remoteImages: body.remoteImages,
-            trackers: body.trackers, sender: body.sender, senderTrust: body.senderTrust, trackerNames: body.trackerNames,
-            blockedTrackers: body.blockedTrackers)
+            trackers: body.trackers, sender: body.sender, senderTrust: body.senderTrust,
+            isOnlyOnRequest: body.onlyOnRequest, trackerNames: body.trackerNames, blockedTrackers: body.blockedTrackers)
     }
 
     /// Where the note shows: the line while remote content is blocked (when
@@ -239,17 +246,22 @@ public struct RemoteContentNote: Equatable, Sendable {
 
     /// The items after the flexible space, in order. "Always for this
     /// sender" (or, where it cannot apply, the (i) button) follows "Load
-    /// once" while blocked and comes before "Block again" once loaded. For
+    /// once" while blocked and comes before "Block again" once loaded; for
+    /// a message that loads only on request there is neither. For
     /// an always-loaded sender "Stop" alone, the button beside the popover's sentence.
     public var items: [RemoteContentItem] {
         let always: [RemoteContentItem]
-        switch senderTrust {
-        case .verified:
-            always = sender.isEmpty ? [] : [.link(.alwaysForSender)]
-        case .notVerified, .junk:
-            always = [.why]
-        case .noSender:
+        if isOnlyOnRequest {
             always = []
+        } else {
+            switch senderTrust {
+            case .verified:
+                always = sender.isEmpty ? [] : [.link(.alwaysForSender)]
+            case .notVerified, .junk:
+                always = [.why]
+            case .noSender:
+                always = []
+            }
         }
         switch remote {
         case .blocked:
@@ -275,8 +287,11 @@ public struct RemoteContentNote: Equatable, Sendable {
 
     /// What the (i) button's popover says: for a sender the provider did not
     /// confirm, or a message in Junk. `nil` when "Always for this sender"
-    /// can apply or there is no sender.
+    /// can apply, there is no sender, or the message loads only on request.
     public var why: RemoteContentWhy? {
+        guard !isOnlyOnRequest else {
+            return nil
+        }
         switch senderTrust {
         case .notVerified:
             return RemoteContentWhy(

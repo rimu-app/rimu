@@ -17,14 +17,15 @@ final class RemoteContentTests: XCTestCase {
     ///   - trackers: Trackers stripped.
     ///   - sender: The sender's address.
     ///   - trust: Whether "Always for this sender" can apply.
+    ///   - onlyOnRequest: Whether no sender's rule applies to the message.
     /// - Returns: The note.
     private func note(
         _ remote: RemoteLoading, loadable: Bool = true, images: UInt32 = 14, trackers: UInt32 = 3,
-        sender: String = "anna@example.com", trust: SenderTrust = .verified
+        sender: String = "anna@example.com", trust: SenderTrust = .verified, onlyOnRequest: Bool = false
     ) -> RemoteContentNote {
         RemoteContentNote(
             remote: remote, hasRemoteContent: loadable, remoteImages: images, trackers: trackers, sender: sender,
-            senderTrust: trust)
+            senderTrust: trust, isOnlyOnRequest: onlyOnRequest)
     }
 
     /// Blocked: counts with singulars, zero parts left out; Load once and Always.
@@ -200,6 +201,41 @@ final class RemoteContentTests: XCTestCase {
         XCTAssertEqual(note(.blocked, sender: "anna@example.com", trust: .noSender).actions, [.loadOnce], "no sender, no rule")
         let trackersOnly: RemoteContentNote = note(.blocked, loadable: false, images: 0, trackers: 1, trust: .notVerified)
         XCTAssertEqual(trackersOnly.items, [], "nothing to load: no links and no (i)")
+    }
+
+    /// A message that loads only on request (encrypted mail) is offered "Load
+    /// once" and "Block again" alone, whoever sent it, with the same text.
+    func testOnlyOnRequestOffersNoRule() {
+        for trust: SenderTrust in [.verified, .notVerified, .junk, .noSender] {
+            let blocked: RemoteContentNote = note(.blocked, trust: trust, onlyOnRequest: true)
+            XCTAssertEqual(blocked.items, [.link(.loadOnce)], "\(trust)")
+            XCTAssertEqual(blocked.summary, note(.blocked, trust: trust).summary)
+            XCTAssertNil(blocked.why, "\(trust)")
+            XCTAssertEqual(note(.loadedOnce, trust: trust, onlyOnRequest: true).items, [.link(.blockAgain)], "\(trust)")
+        }
+        XCTAssertEqual(note(.blocked, loadable: false, images: 0, trackers: 1, onlyOnRequest: true).items, [])
+    }
+
+    /// An encrypted message of an always-allowed sender in the reader: "Load
+    /// once" works, and storing a rule from it, as a late Retry would, does nothing.
+    func testEncryptedMessageLoadsOnlyOnce() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMessages([1], to: 10)
+        service.setRemote(images: 2, trackers: 0, sender: "anna@example.com", for: 1)
+        service.setOnlyOnRequest(1)
+        let reader: ReaderModel = ReaderModel(service: service)
+        await reader.show(FakeMailService.row(id: 1, read: true), conversation: false)
+        XCTAssertEqual(RemoteContentNote(body: try body(reader)).items, [.link(.loadOnce)])
+
+        try await reader.perform(.alwaysForSender, on: 1)
+        XCTAssertTrue(service.remoteSenderCalls.isEmpty, "no rule is stored that this message would not follow")
+        XCTAssertEqual(try body(reader).remote, .blocked)
+
+        try await reader.perform(.loadOnce, on: 1)
+        XCTAssertEqual(try body(reader).remote, .loadedOnce)
+        XCTAssertEqual(RemoteContentNote(body: try body(reader)).items, [.link(.blockAgain)])
     }
 
     /// The popover's heading and text for each reason; none where the (i) is not shown.
