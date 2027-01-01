@@ -658,8 +658,9 @@ slower cleaning of the indexes has finished.
 Previewing or opening an attachment writes a readable temporary copy. A copy for
 Quick Look goes when Quick Look closes or shows another file, and one that is
 opened in an app when Rimu quits. Quick Look can itself open its file in an app
-and does not say so. So when another app is in front after Quick Look closed,
-that copy stays until Rimu quits too (`PreviewFiles.swift`).
+and does not say so. So the copy stays until Rimu quits too when, two seconds
+after Quick Look closed, another app is in front or still starting, whatever the
+reason (`PreviewFiles.swift`). A crash leaves the copies until the next launch.
 
 **Remote content** never loads by an "always" rule in encrypted mail. In S/MIME
 mail without an integrity check it never loads at all, because an attacker could

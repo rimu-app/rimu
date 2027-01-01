@@ -68,7 +68,8 @@ extension AppModel {
     /// a file whose quarantine mark fails is removed and not handed on. A
     /// previewed file goes when Quick Look closes or shows another
     /// (`PreviewFiles`), an opened one when the app quits. Only the last
-    /// preview asked for is shown, and none once Quick Look was closed.
+    /// preview asked for is shown, and none once Quick Look was closed. The
+    /// main window shows Quick Look: without it no preview is written.
     ///
     /// - Parameters:
     ///   - action: Preview or open.
@@ -93,6 +94,9 @@ extension AppModel {
         let isWanted: @MainActor () -> Bool
         switch action {
         case .preview:
+            guard hasMainWindow else {
+                return nil
+            }
             let previews: PreviewFiles = previewFiles
             let request: Int = previews.begin()
             isWanted = { previews.isWanted(request) }

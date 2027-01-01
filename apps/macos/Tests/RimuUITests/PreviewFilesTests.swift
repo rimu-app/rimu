@@ -117,6 +117,22 @@ final class PreviewFilesTests: XCTestCase {
         XCTAssertEqual(names, ["a.txt"])
     }
 
+    /// With the main window closed nothing shows a preview, so no copy of it
+    /// is written; Open still works, and a preview does once the window is back.
+    func testNoCopyIsWrittenThatNothingShows() async throws {
+        let model: AppModel = makeModel().model
+        model.leaveQuestions(of: model.mainWindow)
+        let unseen: URL? = await model.perform(.preview, messageID: 1, index: 0)
+        XCTAssertNil(unseen)
+        XCTAssertNil(model.quickLookURL)
+        XCTAssertEqual(names, [])
+        await model.perform(.open, messageID: 1, index: 1)
+        XCTAssertEqual(names, ["b.txt"])
+        model.mainWindowOpened()
+        await model.perform(.preview, messageID: 1, index: 0)
+        XCTAssertEqual(names, ["a.txt", "b.txt"])
+    }
+
     /// A preview still being read when Quick Look is closed, or when another
     /// one is asked for, is not shown and leaves nothing; an Open is not affected.
     func testAPreviewNoLongerWantedLeavesNothing() async throws {

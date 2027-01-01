@@ -145,6 +145,8 @@ public final class AppModel {
     public internal(set) var folderDelete: FolderDeleteRequest?
     /// How often the main window was closed (`MailWindow`).
     private(set) var mainWindowClosings: Int = 0
+    /// Whether the main window is open, which shows what Quick Look has. It opens with the app.
+    @ObservationIgnored private(set) var hasMainWindow: Bool = true
     /// Deleting for good: the open confirmation and what the shown Trash holds (see `AppModel+Deletion`).
     let deletion: DeletionModel = DeletionModel()
     /// The questions that are counted for and not on screen yet.
@@ -1547,6 +1549,12 @@ public final class AppModel {
     /// Note that the main window closed: what was asked for in it is over.
     func mainWindowClosed() {
         mainWindowClosings += 1
+        hasMainWindow = false
+    }
+
+    /// Note that the main window is open.
+    func mainWindowOpened() {
+        hasMainWindow = true
     }
 
     /// Take back one action: a move or flag through the core's action queue

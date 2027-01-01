@@ -141,6 +141,7 @@ public struct MainWindow: View {
                 EmptyView()
             }
         }
+        .onAppear { model.mainWindowOpened() }
         .onDisappear {
             model.leaveQuestions(of: model.mainWindow)
             closeQuickLook()
