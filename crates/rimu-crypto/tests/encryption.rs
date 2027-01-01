@@ -78,7 +78,8 @@ fn everyone_it_is_for_opens_it_and_sees_who_signed() {
     let recipients = [anna.public_key().clone(), me.public_key().clone()];
     let armored = encrypt_pgp(&me, CONTENT, &recipients, now()).unwrap();
     assert!(armored.starts_with("-----BEGIN PGP MESSAGE-----"), "{armored}");
-    assert!(!armored.contains("4471"));
+    // Base64 has no spaces, so chance cannot write this.
+    assert!(!armored.contains("door code is"));
 
     for reader in [&anna, &me] {
         let opened = opened(&armored, reader, me.public_key());

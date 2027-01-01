@@ -218,7 +218,7 @@ fn everyone_reads_it_and_nobody_else_sees_the_subject() {
         keys,
         [(ANNA.to_string(), public(&anna_key).fingerprint()), (TOMAS.to_string(), public(&tomas_key).fingerprint())]
     );
-    assert!(!holds(&raw, "The door") && !holds(&raw, "4471") && holds(&raw, "Subject: [...]\r\n"));
+    assert!(!holds(&raw, "The door") && !holds(&raw, "code is") && holds(&raw, "Subject: [...]\r\n"));
     assert!(holds(&raw, "Autocrypt: addr=reader@rimu.example"));
     // The Outbox keeps what can become a draft again.
     assert_eq!(me.core.store().outgoing_raw(id).unwrap(), readable);
@@ -533,7 +533,7 @@ fn a_draft_with_its_lock_closed_leaves_encrypted_to_its_writer_or_not_at_all() {
     let (with_key, _) = Person::with_pgp(ME);
     for person in [with_key, with_certificate] {
         let raw = saved_for_server(&person).unwrap();
-        assert!(!holds(&raw, "4471") && !holds(&raw, "The door") && holds(&raw, "rimu-draft-1@rimu.example"));
+        assert!(!holds(&raw, "code is") && !holds(&raw, "The door") && holds(&raw, "rimu-draft-1@rimu.example"));
         // Another Mac with the key goes on writing it; one without leaves it.
         let copy = String::from_utf8(raw).unwrap().replace("rimu-draft-1@", "rimu-draft-2@");
         let there = person.receive("Drafts", MailboxRole::Drafts, 7, copy.as_bytes());
