@@ -166,9 +166,11 @@ impl Core {
     ///
     /// Inputs: the account, the local draft and the raw server version. The
     /// draft matches as it would be uploaded, or as it was when it was
-    /// taken over from such a message, from its HTML or its plain text.
-    /// Returns [`Likeness::Different`] also when the draft is gone or the
-    /// message cannot be read.
+    /// taken over from such a message, from its HTML or its plain text. A
+    /// version that is encrypted where the draft is not to be, or the other
+    /// way round, says something else: the writer's choice differs. Returns
+    /// [`Likeness::Different`] also when the draft is gone or the message
+    /// cannot be read.
     fn compare_version(&self, account: AccountId, draft: &UnchangedDraft, raw: &[u8]) -> Result<Likeness> {
         let Ok(version) = self.message_as_draft(account, raw) else {
             return Ok(Likeness::Different);
@@ -177,6 +179,9 @@ impl Core {
             return Ok(Likeness::Different);
         };
         let local = self.store().draft(draft.id)?;
+        if version.content.encrypt != local.encrypt {
+            return Ok(Likeness::Different);
+        }
         let plain = DraftContent { markdown: version.plain, ..version.content.clone() };
         if !same_content(&version.content, &self.message_as_draft(account, &uploaded)?.content)
             && !same_content(&version.content, &local)

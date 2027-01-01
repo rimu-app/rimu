@@ -836,6 +836,46 @@ async fn an_older_drafts_copy_from_another_address_is_kept_beside_it() {
     }
 }
 
+/// A version from another Mac that differs only in whether it is to go
+/// encrypted is a version of its own: discarding the older draft leaves it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_drafts_copy_with_the_lock_changed_is_kept_beside_it() {
+    let key = rimu_core::generate_pgp_key("Me", "me@example.com").unwrap();
+    for (here, there) in [(false, true), (true, false), (false, false), (true, true)] {
+        let name = format!("locked here: {here}, there: {there}");
+        let setup = Setup::new().await;
+        assert!(setup.core.set_pgp_secret_key(setup.account, Some(&key.secret)));
+        let content = DraftContent { encrypt: here, ..setup.content("written here") };
+        let draft = setup.core.save_draft(None, &content, now()).unwrap();
+        setup.sync().await;
+        let id = setup.newest_id();
+
+        let dir = tempfile::tempdir().unwrap();
+        let other = Core::open(dir.path()).unwrap();
+        let account = other.store().add_account("me@example.com", "Me").unwrap();
+        assert!(other.set_pgp_secret_key(account, Some(&key.secret)));
+        let content = DraftContent { account, encrypt: there, ..setup.content("written here") };
+        let saved = other.save_draft(None, &content, now()).unwrap();
+        let (raw, _) = other.saved_draft_message(saved, account, &id).unwrap().unwrap();
+        setup.other_client_clears_drafts();
+        setup.change("Drafts", |drafts| {
+            drafts.messages.insert(drafts.next_uid, FakeMessage { flags: "\\Draft".into(), raw, gmail_id: None });
+            drafts.next_uid += 1;
+        });
+        setup.forget_copies();
+        for _ in 0..3 {
+            setup.sync().await;
+        }
+        let changed = usize::from(here != there);
+        assert_eq!((setup.local().len(), setup.listed("Drafts").len()), (1, changed), "{name}");
+        setup.core.store().delete_draft(draft).unwrap();
+        setup.sync().await;
+        let locked = |raw: &str| raw.contains("-----BEGIN PGP MESSAGE-----");
+        let left: Vec<bool> = setup.on_server("Drafts", &[]).iter().map(|raw| locked(raw)).collect();
+        assert_eq!(left, vec![there; changed], "{name}");
+    }
+}
+
 /// Gmail keeps every version in All Mail (and old ones in Trash): those
 /// uploaded from here stay hidden there.
 #[tokio::test(flavor = "multi_thread")]
