@@ -98,18 +98,21 @@ extension ComposeModel {
         case .failure(let error):
             additionFailed("Could not include the original: \(ErrorText.describe(error))")
         case .success(let original):
-            guard admit(original.attachments.map { IncomingFile(filename: $0.filename, mime: $0.mime, data: $0.data) }) else {
+            // Files of it that an earlier removal could not tell: they are known now.
+            let left: Set<UUID> = draft.mayHoldOriginal
+                ? QuickReplyModel.originalAttachments(among: draft.attachments, from: original.attachments) : []
+            let incoming: [IncomingFile] = original.attachments.map {
+                IncomingFile(filename: $0.filename, mime: $0.mime, data: $0.data)
+            }
+            guard admit(incoming, replacing: left) else {
                 return
             }
             let files: [ComposeAttachment] = original.attachments.map(ComposeAttachment.init(file:))
             var updated: ComposeDraft = draft
-            if updated.mayHoldOriginal {
-                // Files of it that an earlier removal could not tell: they are known now.
-                let left: Set<UUID> = QuickReplyModel.originalAttachments(
-                    among: updated.attachments, from: original.attachments)
-                updated.attachments.removeAll { left.contains($0.id) }
-                updated.mayHoldOriginal = updated.encrypts
-            }
+            updated.attachments.removeAll { left.contains($0.id) }
+            // None of it was there: what is may be from another message.
+            updated.mayHoldOriginal = updated.mayHoldOriginal
+                && (updated.encrypts || (left.isEmpty && !updated.attachments.isEmpty))
             updated.quoted = original.quoted
             updated.attachments += files
             if updated.subject == original.withheldSubject {
@@ -176,7 +179,9 @@ extension ComposeModel {
     /// Open the lock of a draft that carries no original apart from its
     /// text. One that may hold parts of an encrypted original all the same
     /// stays locked the first time, and the user is asked to check it: to
-    /// open the lock after that is to approve what is in it.
+    /// open the lock after that is to approve what is in it, for those it
+    /// goes to now. Files stay marked: they are checked anew before a quick
+    /// reply takes them to somebody else (`QuickReplyModel.approvesFiles`).
     func openLock() {
         guard !draft.mayHoldOriginal || wasAskedToCheck else {
             wasAskedToCheck = true
@@ -185,7 +190,7 @@ extension ComposeModel {
         }
         var updated: ComposeDraft = draft
         updated.encrypts = false
-        updated.mayHoldOriginal = false
+        updated.mayHoldOriginal = updated.mayHoldOriginal && !updated.attachments.isEmpty
         draft = updated
     }
 

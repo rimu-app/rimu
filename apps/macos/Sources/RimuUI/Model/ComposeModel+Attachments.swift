@@ -269,10 +269,13 @@ extension ComposeModel {
     /// Whether files fit the size guard; sets the notice either way. One
     /// about a file that could not be added stays until the user goes on.
     ///
-    /// - Parameter files: The files to add.
+    /// - Parameters:
+    ///   - files: The files to add.
+    ///   - replaced: The draft's attachments they take the place of.
     /// - Returns: `true` when they may be added.
-    func admit(_ files: [IncomingFile]) -> Bool {
-        let total: Int = attachmentSendBytes + files.reduce(0) { $0 + $1.data.count }
+    func admit(_ files: [IncomingFile], replacing replaced: Set<UUID> = []) -> Bool {
+        let staying: [ComposeAttachment] = draft.attachments.filter { !replaced.contains($0.id) }
+        let total: Int = sendBytes(of: staying) + files.reduce(0) { $0 + $1.data.count }
         guard total <= Self.maxBytes else {
             additionFailed(
                 "Too large: attachments would total \(AttachmentFormatting.size(UInt64(total))); the limit is 25 MB.")

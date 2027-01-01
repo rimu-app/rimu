@@ -807,7 +807,7 @@ extension AppModel {
         let request: UUID = quick.beginRetarget(mode: mode, targetID: target, needsShown: needsShown)
         let conversation: Int64 = quick.threadID
         let read: Result<DraftInfo, Error> = await quickReplyDraft(mode, to: target)
-        let originalFiles: Result<[DraftFile], Error>? = quick.hasUnknownFiles ? await self.originalFiles(of: quick) : nil
+        let originalFiles: Result<[DraftFile], Error>? = quick.needsOriginalFiles ? await self.originalFiles(of: quick) : nil
         // The reader may not know yet what the store has. That holds for the
         // message the box answers already too: another mode takes its
         // recipients in place of those shown.
@@ -832,7 +832,7 @@ extension AppModel {
         quick.recognizeOriginalFiles(try? originalFiles?.get())
         var outcome: Result<DraftInfo, Error> = read
         if quick.exposesOriginalFilesElsewhere, case .success = read {
-            if quick.compose.sendsEncryptedOriginal {
+            if quick.carriesUnknownFiles {
                 if case .failure(let error) = originalFiles {
                     outcome = .failure(error)
                 }
@@ -953,8 +953,10 @@ extension AppModel {
     private func originalFiles(of quick: QuickReplyModel) async -> Result<[DraftFile], Error> {
         let service: MailService = self.service
         let target: UInt64 = quick.targetID
-        let kind: AnswerKind = quick.mode.answerKind
-        let carriesEncrypted: Bool = quick.compose.sendsEncryptedOriginal || quick.compose.draft.mayHoldOriginal
+        let isMarked: Bool = quick.compose.draft.mayHoldOriginal
+        // Files that were left can have come with a forward before, which has all of them.
+        let kind: AnswerKind = isMarked ? .forward : quick.mode.answerKind
+        let carriesEncrypted: Bool = quick.compose.sendsEncryptedOriginal || isMarked
         do {
             let fresh: DraftInfo = try await quickReplyDraft(quick.mode, to: target).get()
             guard carriesEncrypted else {
@@ -1131,7 +1133,7 @@ extension AppModel {
                 original: original ?? "", userText: user ?? info.markdown, isOpen: false, hasTail: user != nil,
                 coreAttachmentIDs: QuickReplyModel.originalAttachments(
                     among: model.draft.attachments, from: fresh?.attachments ?? []),
-                hasUnknownFiles: fresh == nil || info.mayHoldOriginal || (carriesEncrypted && included == nil)))
+                hasUnknownFiles: fresh == nil || (carriesEncrypted && included == nil)))
     }
 
     /// What a new quick reply would start with, as it reads after a save and

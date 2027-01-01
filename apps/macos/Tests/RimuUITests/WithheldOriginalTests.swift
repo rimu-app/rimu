@@ -230,7 +230,8 @@ final class WithheldOriginalTests: XCTestCase {
         XCTAssertTrue(again.compose.draft.encrypts)
         XCTAssertEqual(again.compose.attachmentNotice, "Check the text, subject and attachments")
         await again.toggleEncryption()
-        XCTAssertFalse(again.compose.draft.encrypts || again.compose.draft.mayHoldOriginal)
+        XCTAssertFalse(again.compose.draft.encrypts)
+        XCTAssertTrue(again.compose.draft.mayHoldOriginal, "approved for this answer only")
     }
 
     /// A readable forward with the original in it does not become another
@@ -326,7 +327,81 @@ final class WithheldOriginalTests: XCTestCase {
         await app.setQuickReplyMode(.reply)
         XCTAssertEqual(quick.mode, .reply)
         XCTAssertEqual(files(quick), ["mine.txt", "terms.txt"])
-        XCTAssertFalse(quick.compose.draft.mayHoldOriginal)
+    }
+
+    /// The approval is for one answer. The next one asks again, or leaves the
+    /// files out once they can be told apart, also after the draft was opened again.
+    func testAnApprovalOfFilesIsForOneAnswer() async throws {
+        for isOpenedAgain in [false, true] {
+            for isBack in [false, true] {
+                let name: String = "opened again: \(isOpenedAgain), original there: \(isBack)"
+                let service: FakeMailService = makeService()
+                var (app, quick) = try await makeForwardWithFilesLeft(service)
+                await app.setQuickReplyMode(.reply)
+                await app.setQuickReplyMode(.reply)
+                XCTAssertEqual(quick.mode, .reply)
+                XCTAssertEqual(files(quick), ["mine.txt", "terms.txt"])
+                if isOpenedAgain {
+                    await quick.compose.saveNow()
+                    (app, quick) = try await makeBox(service, nil)
+                    XCTAssertEqual(quick.mode, .reply)
+                }
+                if isBack {
+                    service.encryptionStore.onOriginal(nil)
+                }
+                await app.setQuickReplyMode(.replyAll)
+                guard isBack else {
+                    XCTAssertEqual(quick.mode, .reply, name)
+                    XCTAssertFalse(quick.compose.draft.cc.contains("carl@example.com"), name)
+                    continue
+                }
+                let sent: DraftInfo = try await send(app, service)
+                XCTAssertTrue(sent.cc.contains("carl@example.com"), name)
+                XCTAssertEqual(sent.attachments.map(\.filename), ["mine.txt"], name)
+            }
+        }
+    }
+
+    /// Files approved by opening the lock are approved for that answer only too.
+    func testOpeningTheLockApprovesFilesForThatAnswer() async throws {
+        let service: FakeMailService = makeService()
+        try await saveLockedForward(service)
+        service.encryptionStore.onOriginal { throw RimuError.NotFound(message: "not now") }
+        let (app, quick) = try await makeBox(service, nil)
+        await app.setQuickReplyMode(.reply)
+        await quick.toggleEncryption()
+        await quick.toggleEncryption()
+        XCTAssertFalse(quick.compose.draft.encrypts)
+        await app.setQuickReplyMode(.replyAll)
+        XCTAssertEqual(quick.mode, .reply)
+        service.encryptionStore.onOriginal(nil)
+        await app.setQuickReplyMode(.replyAll)
+        XCTAssertEqual(quick.mode, .replyAll)
+        XCTAssertEqual(files(quick), ["mine.txt"])
+    }
+
+    /// An original that is included again counts once: it fits when it did
+    /// before, and one that does not fit changes nothing.
+    func testAnOriginalIncludedAgainCountsItsFilesOnce() async throws {
+        for (megabytes, mine, fits) in [(14, 0, true), (14, 12, false)] {
+            let service: FakeMailService = makeService()
+            service.setAttachments(
+                [AttachmentFile(filename: "terms.txt", mime: "application/octet-stream", data: Data(count: megabytes << 20))], for: 1)
+            let (_, quick) = try await makeForwardWithFilesLeft(service)
+            quick.compose.draft.attachments.append(
+                ComposeAttachment(file: DraftFile(filename: "big.bin", mime: "application/octet-stream", data: Data(count: mine << 20), inlineCid: nil)))
+            service.encryptionStore.onOriginal(nil)
+            let before: ComposeDraft = quick.compose.draft
+            await quick.toggleEncryptedOriginal()
+            XCTAssertEqual(quick.compose.sendsEncryptedOriginal, fits)
+            if fits {
+                XCTAssertEqual(files(quick), ["mine.txt", "big.bin", "terms.txt", "plan.png"])
+                XCTAssertNil(quick.compose.attachmentNotice)
+            } else {
+                XCTAssertEqual(quick.compose.draft, before)
+                XCTAssertTrue(quick.compose.attachmentNotice?.contains("Too large") == true)
+            }
+        }
     }
 
     /// Included again, the original has its files once, and takes all of them out again.

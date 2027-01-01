@@ -138,7 +138,15 @@ extension ComposeModel {
     /// image set to "Reduce file size" counts with its smaller copy once
     /// that is measured, every other file with its own size.
     public var attachmentSendBytes: Int {
-        draft.attachments.reduce(0) { total, attachment in
+        sendBytes(of: draft.attachments)
+    }
+
+    /// The total size some of the draft's attachments are sent with (see `attachmentSendBytes`).
+    ///
+    /// - Parameter attachments: The attachments.
+    /// - Returns: The bytes.
+    func sendBytes(of attachments: [ComposeAttachment]) -> Int {
+        attachments.reduce(0) { total, attachment in
             total + sentBytes(of: attachment)
         }
     }
