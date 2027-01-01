@@ -566,23 +566,30 @@ impl PgpKey {
     }
 
     /// The key cut down to what a correspondent needs: the `keydata` of an
-    /// `Autocrypt` header (Autocrypt Level 1, section 2.1.1).
+    /// `Autocrypt` header, which is exactly five packets (Autocrypt Level 1,
+    /// "OpenPGP Based key data").
     ///
     /// Inputs: the mailbox the key is sent for ([`rimu_model::mailbox_key`])
-    /// and the moment as Unix seconds. Kept are the primary key, the user
-    /// id of that mailbox with its newest self-signature, the direct key
-    /// signature in force if there is one, the subkey mail is encrypted
-    /// to, and the subkeys that may sign, so the owner's signatures can be
-    /// checked with it. Other user ids and other people's signatures stay
-    /// out: they are nobody's business. Returns the key in binary form, or
-    /// `None` when the key does not name the mailbox then or no mail can
-    /// be encrypted to it.
+    /// and the moment as Unix seconds. The packets are the primary key, the
+    /// user id of that mailbox with its newest self-signature, and the
+    /// subkey mail is encrypted to with its binding. Other user ids and
+    /// other people's signatures are nobody's business; a separate subkey
+    /// for signing has no place either, so its signatures cannot be checked
+    /// with this form. Returns the key in binary form, or `None` when the
+    /// key does not name the mailbox then or cannot be put this way: its
+    /// primary key may not sign, mail is not encrypted to a subkey of it, or
+    /// it would seem to expire at another time.
     pub fn minimal_for(&self, mailbox: &str, at: u32) -> Option<Vec<u8>> {
         if !self.names_mailbox_at(mailbox, at) {
             return None;
         }
         let at = Timestamp::from_secs(at);
-        let encrypts = self.encryption_key_at(at)?;
+        if self.standing_at(Signer::Primary, at) != Standing::Good {
+            return None;
+        }
+        let Signer::Subkey(index) = self.encryption_key_at(at)? else { return None };
+        let sub = self.key.public_subkeys.get(index)?;
+        let binding = self.binding_at(sub, at).ok()?;
         let primary = &self.key.primary_key;
         let user = self
             .key
@@ -604,24 +611,16 @@ impl PgpKey {
                 let InForce::Found(newest) = in_force_at(own.collect(), at) else { return None };
                 (!revoked).then(|| SignedUser::new(user.id.clone(), vec![newest.clone()]))
             })?;
-        let direct = self.key.details.direct_signatures.iter().filter(|sig| {
-            sig.typ() == Some(SignatureType::Key)
-                && sig.created().is_some()
-                && hash_accepted(sig)
-                && sig.verify_key(primary).is_ok()
-        });
-        let direct = match in_force_at(direct.collect(), at) {
-            InForce::Found(signature) => vec![signature.clone()],
-            InForce::RunOut | InForce::OnlyLater | InForce::Nothing => Vec::new(),
-        };
-        let subkeys = self.key.public_subkeys.iter().enumerate().filter_map(|(index, sub)| {
-            let signer = Signer::Subkey(index);
-            let wanted = signer == encrypts || self.standing_at(signer, at) == Standing::Good;
-            let binding = self.binding_at(sub, at).ok()?;
-            wanted.then(|| SignedPublicSubKey::new(sub.key.clone(), vec![binding.clone()]))
-        });
-        let details = SignedKeyDetails::new(Vec::new(), direct, vec![user], Vec::new());
-        SignedPublicKey::new(primary.clone(), details, subkeys.collect()).to_bytes().ok()
+        let details = SignedKeyDetails::new(Vec::new(), Vec::new(), vec![user], Vec::new());
+        let subkey = SignedPublicSubKey::new(sub.key.clone(), vec![binding.clone()]);
+        let bytes = SignedPublicKey::new(primary.clone(), details, vec![subkey]).to_bytes().ok()?;
+        // Left alone, the one self-signature may say less than the key's others did.
+        let sent = PgpKey::from_bytes(&bytes)?;
+        let expiry = |key: &PgpKey| key.primary_signature_at(at).map(|signature| signature.key_expiration_time()).ok();
+        (sent.standing_at(Signer::Primary, at) == Standing::Good
+            && sent.encryption_key_at(at).is_some()
+            && expiry(&sent) == expiry(self))
+        .then_some(bytes)
     }
 
     /// The self-signatures of the primary key that verify: certifications

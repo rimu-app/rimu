@@ -68,6 +68,10 @@ pub fn autocrypt_key(values: &[String], from: &str) -> Option<AutocryptKey> {
     Some(AutocryptKey { addr, key: PgpKey::from_bytes_unnamed(&bytes)? })
 }
 
+/// The most bytes a written field may have, its name and folding included:
+/// readers ignore a longer one (Autocrypt Level 1).
+const MAX_FIELD_BYTES: usize = 10 * 1024;
+
 /// The longest line of base64 written, so no line passes 78 characters.
 const KEYDATA_LINE_CHARS: usize = 76;
 
@@ -77,30 +81,24 @@ const KEYDATA_LINE_CHARS: usize = 76;
 /// Unix seconds. The key goes out in its smallest useful form, naming that
 /// address alone (see [`PgpKey::minimal_for`]). The field states no wish
 /// that others encrypt to the user unasked (`prefer-encrypt`). Returns the
-/// whole field, folded, ending in CRLF; `None` when the key does not name
-/// the address, mail cannot be encrypted to it, the address is outside
-/// ASCII (a header field cannot carry it everywhere) or could not be read
-/// back out of the field, or the key is over the size readers accept.
+/// whole field, folded, ending in CRLF; `None` when the key has no such
+/// form for the address, the address is outside ASCII (a header field
+/// cannot carry it everywhere) or could not be read back out of the field,
+/// or the field would be longer than readers accept.
 pub fn autocrypt_field(key: &PgpKey, from: &str, at: u32) -> Option<String> {
     let addr = from.trim();
-    if !addr.is_ascii()
-        || addr.contains([';', '='])
-        || addr.chars().any(|c| c.is_ascii_whitespace() || c.is_ascii_control())
-    {
+    if !addr.is_ascii() || addr.contains(';') || addr.chars().any(|c| c.is_ascii_whitespace() || c.is_ascii_control()) {
         return None;
     }
     let minimal = key.minimal_for(&rimu_model::mailbox_key(addr), at)?;
     let keydata = base64::engine::general_purpose::STANDARD.encode(minimal);
-    if keydata.len() > MAX_KEYDATA_CHARS {
-        return None;
-    }
     let mut field = format!("Autocrypt: addr={addr};\r\n keydata=");
     for line in keydata.as_bytes().chunks(KEYDATA_LINE_CHARS) {
         field.push_str("\r\n ");
         field.extend(line.iter().map(|&byte| char::from(byte)));
     }
     field.push_str("\r\n");
-    Some(field)
+    (field.len() <= MAX_FIELD_BYTES).then_some(field)
 }
 
 #[cfg(test)]
@@ -125,5 +123,36 @@ mod tests {
         for other in ["else@work.example", "a;b@work.example", "gleb@work.example\r\nBcc: x@y.example"] {
             assert_eq!(autocrypt_field(key.public_key(), other, now), None, "{other}");
         }
+    }
+
+    /// The current time in Unix seconds.
+    fn now() -> u32 {
+        u32::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap()
+    }
+
+    #[test]
+    fn an_address_with_an_equals_sign_is_read_back() {
+        let from = "team=blue@work.example";
+        let key = PgpSecretKey::generate("", from).unwrap();
+        let field = autocrypt_field(key.public_key(), from, now()).unwrap();
+        let value = field.strip_prefix("Autocrypt: ").unwrap().replace("\r\n", "");
+        let read = autocrypt_key(&[value], from).unwrap();
+        assert_eq!((read.addr.as_str(), read.key.fingerprint()), (from, key.public_key().fingerprint()));
+    }
+
+    #[test]
+    fn a_field_over_ten_kilobytes_is_not_written() {
+        let field = |name: usize| {
+            let key = PgpSecretKey::generate(&"B".repeat(name), "bo@studio.example").unwrap();
+            autocrypt_field(key.public_key(), "bo@studio.example", now())
+        };
+        let written = field(6_000).unwrap();
+        // Three bytes of the key make four characters, and every 76 of those a line of 79 bytes.
+        let room = MAX_FIELD_BYTES - written.len();
+        let fits = 6_000 + room * 76 / 79 * 3 / 4 - 8;
+        let longest = field(fits).unwrap();
+        assert!((MAX_FIELD_BYTES - 32..=MAX_FIELD_BYTES).contains(&longest.len()), "{}", longest.len());
+        assert_eq!(field(fits + 32), None);
+        assert_eq!(field(7_200), None);
     }
 }

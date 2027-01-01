@@ -188,6 +188,60 @@ fn a_key_sent_with_mail_names_one_address_and_still_does_its_work() {
     assert_eq!(PgpKey::from_bytes(SIGNS_ONLY).unwrap().minimal_for("anna@petrova.example", now()), None);
 }
 
+/// The number of packets in a key's binary form.
+///
+/// Input: the key. Walks the packet headers (RFC 9580, section 4.2), so it
+/// does not depend on a reader of keys.
+fn packets(key: &[u8]) -> usize {
+    let (mut at, mut count) = (0, 0);
+    while let Some(&tag) = key.get(at) {
+        let next = |offset: usize| usize::from(key[at + offset]);
+        let (header, length) = if tag & 0x40 != 0 {
+            match next(1) {
+                length @ 0..=191 => (2, length),
+                first @ 192..=223 => (3, ((first - 192) << 8) + next(2) + 192),
+                255 => (6, (next(2) << 24) | (next(3) << 16) | (next(4) << 8) | next(5)),
+                partial => panic!("partial length {partial}"),
+            }
+        } else {
+            match tag & 3 {
+                0 => (2, next(1)),
+                1 => (3, (next(1) << 8) | next(2)),
+                2 => (5, (next(1) << 24) | (next(2) << 16) | (next(3) << 8) | next(4)),
+                _ => panic!("no length"),
+            }
+        };
+        at += header + length;
+        count += 1;
+    }
+    assert_eq!(at, key.len());
+    count
+}
+
+#[test]
+fn a_key_sent_with_mail_is_five_packets_or_is_not_sent() {
+    let encrypts = || subkey(KeyType::X25519, false, true);
+    let signs = || subkey(KeyType::Ed25519Legacy, true, false);
+    for (name, subkeys) in [("plain", vec![encrypts()]), ("signs apart", vec![signs(), encrypts()])] {
+        let bo = key_with(subkeys);
+        let sent = bo.public_key().minimal_for("bo@studio.example", now()).unwrap();
+        assert_eq!(packets(&sent), 5, "{name}");
+        let read = PgpKey::from_bytes(&sent).unwrap();
+        assert_eq!(read.fingerprint(), bo.public_key().fingerprint(), "{name}");
+        let to_bo = encrypt_pgp(&key("me@work.example"), CONTENT, &[read], now()).unwrap();
+        assert!(matches!(open(&to_bo, &bo, bo.public_key()), PgpDecryption::Opened(_)), "{name}");
+    }
+
+    // The primary key only certifies: the five packets have no place for the subkey that signs.
+    let mut builder = SecretKeyParamsBuilder::default();
+    builder.key_type(KeyType::Ed25519Legacy).can_certify(true).can_sign(false);
+    builder.primary_user_id("<bo@studio.example>".into()).subkey(signs()).subkey(encrypts());
+    let bytes = builder.build().unwrap().generate(&mut rand::rng()).unwrap().to_bytes().unwrap();
+    let certifies = PgpSecretKey::import(&bytes, None).unwrap();
+    assert!(certifies.public_key().can_encrypt_at(now()));
+    assert_eq!(certifies.public_key().minimal_for("bo@studio.example", now()), None);
+}
+
 /// GnuPG opens what Rimu encrypts and accepts the signature inside. Run
 /// with `cargo test -p rimu-crypto --test encryption -- --ignored`.
 #[test]
