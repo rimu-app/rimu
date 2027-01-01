@@ -1015,6 +1015,7 @@ fn bcc_survives_the_server_copy_of_a_draft_but_not_the_sent_message() {
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     let saved = core.store().save_draft(None, &content, 100).unwrap();
@@ -1068,6 +1069,7 @@ fn a_draft_moved_to_another_account_after_listing_is_not_rendered_for_the_old_on
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     let id = core.store().save_draft(None, &content(first), 100).unwrap();
@@ -1429,6 +1431,7 @@ fn a_saved_reply_draft_names_the_thread_it_belongs_to() {
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     let fresh = rimu_store::DraftContent { in_reply_to: None, subject: "New".into(), ..reply.clone() };

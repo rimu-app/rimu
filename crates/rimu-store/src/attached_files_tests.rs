@@ -69,6 +69,7 @@ fn content(account: AccountId) -> DraftContent {
         quoted: None,
         attachments: vec![file],
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     }
 }

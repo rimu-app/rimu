@@ -22,6 +22,7 @@ fn content(account: rimu_store::AccountId, subject: &str) -> DraftContent {
             data: vec![1, 2, 3],
         }],
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     }
 }

@@ -701,6 +701,7 @@ fn removing_an_account_deletes_its_outgoing_and_draft_files_but_keeps_shared_one
             data: vec![1, 2, 3],
         }],
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     store.save_draft(None, &draft, 100).unwrap();

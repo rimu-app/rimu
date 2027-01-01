@@ -12,6 +12,10 @@ public enum EncryptedOriginalText {
     public static let includeEncrypted: String = "Include"
     /// The quick reply's row once it is in.
     public static let included: String = "Original included · not encrypted"
+    /// What to look at when the original is out but its subject and files cannot be told.
+    public static let checkRest: String = "Check the subject and attachments"
+    /// The same when it may be in the text too.
+    public static let checkAll: String = "Check the text, subject and attachments"
     /// The last part of the original's caption in the compose window.
     public static let notEncrypted: String = "not encrypted"
 }
@@ -113,7 +117,7 @@ extension ComposeModel {
     ///
     /// - Parameter openingLock: Whether the message stops being encrypted by
     ///   the same change, so it is never unencrypted with the original in
-    ///   it. It stays encrypted while the subject and files are to be checked.
+    ///   it. It stays encrypted while the rest is to be checked.
     public func removeEncryptedOriginal(openingLock: Bool = false) async {
         guard acceptsEdits, sendsEncryptedOriginal else {
             return
@@ -137,7 +141,9 @@ extension ComposeModel {
                 updated.subject = included.original.withheldSubject
             }
         }
-        if openingLock, included != nil {
+        if included == nil {
+            updated.mayHoldOriginal = updated.encrypts
+        } else if openingLock, !updated.mayHoldOriginal {
             updated.encrypts = false
         }
         includedOriginal = nil
@@ -145,8 +151,27 @@ extension ComposeModel {
         draft = placingSignatureAgain(in: updated)
         refreshSizeNotice()
         if included == nil {
-            additionFailed("Check the subject and attachments")
+            wasAskedToCheck = true
+            additionFailed(EncryptedOriginalText.checkRest)
+        } else if openingLock, draft.encrypts {
+            openLock()
         }
+    }
+
+    /// Open the lock of a draft that carries no original apart from its
+    /// text. One that may hold parts of an encrypted original all the same
+    /// stays locked the first time, and the user is asked to check it: to
+    /// open the lock after that is to approve what is in it.
+    func openLock() {
+        guard !draft.mayHoldOriginal || wasAskedToCheck else {
+            wasAskedToCheck = true
+            additionFailed(EncryptedOriginalText.checkAll)
+            return
+        }
+        var updated: ComposeDraft = draft
+        updated.encrypts = false
+        updated.mayHoldOriginal = false
+        draft = updated
     }
 
     /// Tell which attachments of a draft opened again came with the

@@ -624,6 +624,21 @@ pub(crate) fn split_sent_with_signature(
     (markdown.to_string(), Some(QuotedOriginal { html, text }), signature)
 }
 
+/// Split a draft that Rimu saved on the server into the Markdown the user
+/// wrote and the quoted original, if it is certain which is which.
+///
+/// Inputs: as [`split_sent`]. Returns what [`split_sent_with_signature`]
+/// gives when there is an original in both parts and the HTML before it is
+/// what the Markdown renders to, white space aside. Returns `None` for
+/// anything else: a draft without an original, or one that another mail
+/// program wrote or changed.
+pub(crate) fn split_saved(html: &str, text: &str) -> Option<(String, QuotedOriginal, SentSignature)> {
+    let (markdown, quoted, signature) = split_sent_with_signature(Some(html), text, None);
+    let quoted = quoted.filter(|quoted| !quoted.text.trim().is_empty())?;
+    let bare = |html: &str| html.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    (bare(split_html(html).0) == bare(&markdown_to_email(&markdown).html)).then_some((markdown, quoted, signature))
+}
+
 impl Core {
     /// Render a draft's quoted original for display.
     ///

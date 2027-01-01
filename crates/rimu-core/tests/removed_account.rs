@@ -131,6 +131,7 @@ fn what_was_kept_is_there_after_a_restart() {
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     let open = core.save_draft(None, &content(account, "Open"), 1).unwrap();

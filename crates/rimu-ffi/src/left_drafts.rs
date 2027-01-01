@@ -131,6 +131,7 @@ mod tests {
             expected_sender: None,
             answers_encrypted: false,
             encrypt: false,
+            may_hold_original: false,
         }
     }
 

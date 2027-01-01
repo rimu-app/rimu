@@ -32,6 +32,7 @@ fn core(dir: &Path) -> (Core, AccountId, DraftId) {
         quoted: Some(QuotedOriginal { html: "<p>Hello</p><script>x()</script>".into(), text: "> Hello".into() }),
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     let draft = core.store().save_draft(None, &content, 5).unwrap();

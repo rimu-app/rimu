@@ -65,6 +65,7 @@ fn a_backup_with_former_ids_finds_its_mail_again() {
             quoted: None,
             attachments: Vec::new(),
             encrypt: false,
+            may_hold_original: false,
             adds_signature: None,
         };
         core.save_draft(None, &reply, 0).unwrap();

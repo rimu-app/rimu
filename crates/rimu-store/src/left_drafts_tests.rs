@@ -87,6 +87,7 @@ fn content(account: AccountId, subject: &str) -> DraftContent {
             data: file(subject).into_bytes(),
         }],
         encrypt: false,
+        may_hold_original: false,
         adds_signature: Some(false),
     }
 }

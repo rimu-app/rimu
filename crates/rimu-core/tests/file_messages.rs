@@ -72,6 +72,7 @@ fn content_of(draft: &Draft) -> DraftContent {
             })
             .collect(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     }
 }

@@ -1061,6 +1061,7 @@ mod tests {
             quoted: None,
             attachments: Vec::new(),
             encrypt: false,
+            may_hold_original: false,
             adds_signature: None,
         };
         let draft = store.save_draft(None, &content, 1).unwrap();

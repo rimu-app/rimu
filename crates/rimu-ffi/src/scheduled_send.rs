@@ -80,6 +80,7 @@ mod tests {
             expected_sender: None,
             answers_encrypted: false,
             encrypt: false,
+            may_hold_original: false,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         let at = unix_now() + 86_400;
@@ -130,6 +131,7 @@ mod tests {
             expected_sender: None,
             answers_encrypted: false,
             encrypt: false,
+            may_hold_original: false,
         };
         rimu.remove_account(removed.0, Vec::new(), Vec::new()).unwrap();
         let newer = store.add_account("newer@example.com", "Newer").unwrap();

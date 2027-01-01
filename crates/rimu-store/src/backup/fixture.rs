@@ -89,6 +89,7 @@ pub(super) fn full_store(dir: &Path) -> Store {
         }],
         adds_signature: Some(false),
         encrypt: true,
+        may_hold_original: true,
     };
     store.save_draft(None, &draft, NOW - 50).unwrap();
     let left = DraftContent {

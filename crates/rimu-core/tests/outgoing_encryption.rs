@@ -519,6 +519,7 @@ fn saved_for_server(person: &Person) -> Option<Vec<u8>> {
         quoted: None,
         attachments: Vec::new(),
         encrypt: true,
+        may_hold_original: false,
         adds_signature: None,
     };
     let id = person.core.store().save_draft(None, &content, now()).unwrap();

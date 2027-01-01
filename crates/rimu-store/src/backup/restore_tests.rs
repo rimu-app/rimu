@@ -784,6 +784,7 @@ fn a_backup_of_the_first_format_version_is_still_read() {
     // And than encrypted mail.
     expected.accounts[0].outbox[0].encrypt = None;
     expected.accounts[0].drafts[0].encrypts = false;
+    expected.accounts[0].drafts[0].may_hold_original = false;
     assert_eq!(found, expected);
 }
 

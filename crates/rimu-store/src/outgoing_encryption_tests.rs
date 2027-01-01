@@ -106,6 +106,7 @@ fn the_lock_of_a_draft_is_kept_wherever_the_draft_goes() {
         quoted: None,
         attachments: Vec::new(),
         encrypt: true,
+        may_hold_original: false,
         adds_signature: None,
     };
     let draft = store.save_draft(None, &content, 10).unwrap();

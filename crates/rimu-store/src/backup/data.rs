@@ -240,6 +240,10 @@ pub struct DraftData {
     /// Whether it goes encrypted.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub encrypts: bool,
+    /// Whether it may hold parts of an encrypted original
+    /// ([`crate::DraftContent::may_hold_original`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub may_hold_original: bool,
     /// The `Message-ID` it answers.
     pub reply_to: Option<String>,
     /// The `Message-ID` it forwards.

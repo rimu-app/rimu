@@ -79,7 +79,7 @@ pub(crate) struct OutgoingDraft {
 /// was attached, a picture that was sent smaller with its original bytes and
 /// the choice to reduce it. Returns the files, and the smaller copies they
 /// replace.
-fn files_of_outgoing(
+pub(crate) fn files_of_outgoing(
     raw: &[u8],
     parsed: &[ParsedAttachment],
     attached: &[AttachedFile],
@@ -176,6 +176,7 @@ pub(crate) fn draft_of_outgoing(
         quoted,
         attachments,
         encrypt: item.encrypt.is_some(),
+        may_hold_original: false,
         adds_signature,
     };
     let answers = parsed.in_reply_to.first().cloned();
@@ -212,7 +213,7 @@ pub(crate) fn draft_of_outgoing(
 /// original either way). Returns the choice; `None` where the
 /// message does not say, and the draft follows the account as a new
 /// one does.
-fn footer_choice_of_sent(
+pub(crate) fn footer_choice_of_sent(
     account: &Account,
     has_original: bool,
     signature: &SentSignature,

@@ -10,6 +10,8 @@ use rimu_store::{AccountId, DraftAttachment, DraftContent, MailboxId, UnchangedD
 
 use crate::encrypted_mail::{is_encrypted, EncryptionStatus};
 use crate::error::{CoreError, Result};
+use crate::outbox::{files_of_outgoing, footer_choice_of_sent};
+use crate::quoted::split_saved;
 use crate::reply::addressed_to;
 use crate::Core;
 
@@ -56,9 +58,48 @@ impl Core {
     /// encrypted message is decrypted first, and the draft is one to encrypt;
     /// one that does not open is [`CoreError::NotAMessage`] too.
     pub(crate) fn message_as_draft(&self, account: AccountId, raw: &[u8]) -> Result<MessageAsDraft> {
-        let encrypt = is_encrypted(raw);
-        let opened = if encrypt { Some(self.opened_draft(raw).ok_or(CoreError::NotAMessage)?) } else { None };
-        let raw = opened.as_deref().unwrap_or(raw);
+        if !is_encrypted(raw) {
+            return self.readable_as_draft(account, raw, false);
+        }
+        self.readable_as_draft(account, &self.opened_draft(raw).ok_or(CoreError::NotAMessage)?, true)
+    }
+
+    /// Read a message as the draft to go on with in the server copy's place.
+    ///
+    /// Inputs and errors: as [`Core::message_as_draft`]. Returns what that
+    /// gives for a readable message. In an encrypted one the original that
+    /// Rimu put in it stays apart from the text, so that it goes again when
+    /// the lock is opened, as on the Mac where it was written. Where that
+    /// cannot be told, the draft is marked as one that may hold an original
+    /// ([`DraftContent::may_hold_original`]).
+    pub(crate) fn adopted_draft(&self, account: AccountId, raw: &[u8]) -> Result<MessageAsDraft> {
+        if !is_encrypted(raw) {
+            return self.message_as_draft(account, raw);
+        }
+        let raw = self.opened_draft(raw).ok_or(CoreError::NotAMessage)?;
+        let mut draft = self.readable_as_draft(account, &raw, true)?;
+        let split = match display_body(&raw) {
+            Some(DisplayBody::Html(html)) => split_saved(&html.replace("\r\n", "\n"), &draft.plain),
+            Some(DisplayBody::Text(_)) | None => None,
+        };
+        let Some((markdown, quoted, signature)) = split else {
+            draft.content.may_hold_original = true;
+            return Ok(draft);
+        };
+        let parsed = parse_message_uncapped(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
+        draft.content.attachments = files_of_outgoing(&raw, &parsed.attachments, &[]).0;
+        draft.content.adds_signature =
+            footer_choice_of_sent(&self.store().account(account)?, true, &signature, &markdown);
+        draft.content.markdown = markdown;
+        draft.content.quoted = Some(quoted);
+        Ok(draft)
+    }
+
+    /// [`Core::message_as_draft`] for a message that is readable.
+    ///
+    /// Inputs: the account, the raw message, decrypted if it was encrypted,
+    /// and whether it was. Result and errors as there.
+    fn readable_as_draft(&self, account: AccountId, raw: &[u8], encrypt: bool) -> Result<MessageAsDraft> {
         let parsed = parse_message_uncapped(raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let emails = |list: &[Address]| list.iter().filter_map(|address| address.email.clone()).collect::<Vec<_>>();
         let regular = parsed.attachments.iter().filter(|attachment| !attachment.inline).count();
@@ -110,6 +151,7 @@ impl Core {
             quoted: None,
             attachments,
             encrypt,
+            may_hold_original: false,
             adds_signature: None,
         };
         let answers = parsed.in_reply_to.first().or(parsed.references.last()).cloned();

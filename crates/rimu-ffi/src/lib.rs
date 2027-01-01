@@ -2046,6 +2046,7 @@ fn draft_content(draft: DraftInfo) -> DraftContent {
             })
             .collect(),
         encrypt: draft.encrypt,
+        may_hold_original: draft.may_hold_original,
         adds_signature: draft.adds_signature,
     }
 }
@@ -2082,6 +2083,7 @@ fn stored_draft_info(content: rimu_store::DraftContent) -> DraftInfo {
         expected_sender: None,
         answers_encrypted: false,
         encrypt: content.encrypt,
+        may_hold_original: content.may_hold_original,
     }
 }
 
@@ -2106,6 +2108,7 @@ fn draft_info(draft: rimu_core::Draft) -> DraftInfo {
         expected_sender: None,
         answers_encrypted: false,
         encrypt: draft.encrypt,
+        may_hold_original: false,
     }
 }
 
@@ -2714,6 +2717,7 @@ mod tests {
             expected_sender: None,
             answers_encrypted: false,
             encrypt: false,
+            may_hold_original: false,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         assert_eq!(rimu.save_draft(Some(saved), draft.clone()).unwrap(), saved);
@@ -2765,6 +2769,7 @@ mod tests {
             expected_sender: None,
             answers_encrypted: false,
             encrypt: false,
+            may_hold_original: false,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         let flags = |draft: &DraftInfo| draft.attachments.iter().map(|f| f.reduce_file_size).collect::<Vec<_>>();

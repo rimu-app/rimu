@@ -160,6 +160,9 @@ public final class ComposeModel: Identifiable {
     /// The decrypted original in the draft and the files that came with it,
     /// once known (`includeEncryptedOriginal()`).
     @ObservationIgnored var includedOriginal: IncludedOriginal?
+    /// Whether the user was asked to check a draft that may hold parts of
+    /// an encrypted original since it was opened: the next click opens the lock.
+    @ObservationIgnored var wasAskedToCheck: Bool = false
     /// Where the window stands.
     public internal(set) var phase: ComposePhase = .editing
     /// Why the last send failed, shown in the window.

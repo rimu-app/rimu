@@ -493,7 +493,8 @@ fn cancelled_after_the_upgrade(from: &str, before: &str) {
     // The columns a later migration adds go too, or it could not run again.
     fx.sql(
         "ALTER TABLE outbox DROP COLUMN encrypt; ALTER TABLE draft DROP COLUMN encrypts;
-         ALTER TABLE left_draft DROP COLUMN encrypts; ALTER TABLE pgp_key_address DROP COLUMN announced_at;
+         ALTER TABLE left_draft DROP COLUMN encrypts; ALTER TABLE draft DROP COLUMN may_hold_original;
+         ALTER TABLE left_draft DROP COLUMN may_hold_original; ALTER TABLE pgp_key_address DROP COLUMN announced_at;
          ALTER TABLE pgp_key_address DROP COLUMN encrypted_at; ALTER TABLE smime_certificate DROP COLUMN intermediates;",
     );
     fx.sql(&format!("UPDATE invite_version SET sender = '{before}'; PRAGMA user_version = 94;"));

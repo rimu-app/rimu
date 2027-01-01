@@ -237,6 +237,7 @@ fn draft_content(account: AccountId) -> DraftContent {
             data: b"attached bytes".to_vec(),
         }],
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     }
 }

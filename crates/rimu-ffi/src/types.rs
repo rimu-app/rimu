@@ -820,6 +820,12 @@ pub struct DraftInfo {
     /// Whether the message goes encrypted, and signed, or not at all.
     #[uniffi(default = false)]
     pub encrypt: bool,
+    /// For a saved draft: whether its text, subject or files may hold parts
+    /// of an encrypted original that nothing tells apart from what the
+    /// writer added. The editor asks to check them before it stops
+    /// encrypting. Kept only while [`DraftInfo::encrypt`] is on.
+    #[uniffi(default = false)]
+    pub may_hold_original: bool,
 }
 
 /// The sender an editor shows: the address after "From" and the signed mark.

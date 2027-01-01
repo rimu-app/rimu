@@ -244,6 +244,7 @@ mod tests {
             expected_sender: None,
             answers_encrypted: false,
             encrypt: true,
+            may_hold_original: false,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         assert!(rimu.load_draft(saved).unwrap().encrypt);

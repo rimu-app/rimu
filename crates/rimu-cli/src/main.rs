@@ -815,6 +815,7 @@ fn draft(core: &Core, to: Vec<String>, subject: String, body: String, discard: O
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;

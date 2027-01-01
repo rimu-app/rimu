@@ -197,7 +197,7 @@ extension ComposeModel {
     /// and gives it up when the lock opens, in one step with it: at no moment
     /// is a draft with the original in it unencrypted by this. When it
     /// cannot be told what came with the original, the first click takes
-    /// the original out and asks to check the rest, the next opens the lock.
+    /// out what is known of it and asks to check the rest, the next opens the lock.
     public func toggleEncryption() async {
         guard acceptsEdits, phase == .editing, encryptionLock != nil else {
             return
@@ -206,7 +206,7 @@ extension ComposeModel {
             if sendsEncryptedOriginal {
                 await removeEncryptedOriginal(openingLock: true)
             } else {
-                draft.encrypts = false
+                openLock()
             }
             return
         }

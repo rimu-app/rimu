@@ -591,6 +591,11 @@ key. Otherwise it leaves out the original and its subject, and the user can
 choose to include them. A forward always starts that way. Opening the lock on an
 answer takes the original out again in the same step.
 
+An encrypted draft opened on another Mac keeps its original apart too. When it
+is not certain which parts of a draft came from an encrypted original, as in one
+that another mail program changed, the draft is marked (`may_hold_original`),
+and the lock opens only after the user was asked to check it.
+
 The core works out who a reply goes to (`reply/recipients.rs`), so every way to
 reply agrees. Before sending, it looks for words such as "attached" when there
 is no attachment. Only the user's own text counts, not quotes or the signature.

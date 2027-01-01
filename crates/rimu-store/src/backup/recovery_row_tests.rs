@@ -89,6 +89,7 @@ fn write(
             .collect(),
         adds_signature: None,
         encrypt: true,
+        may_hold_original: false,
     };
     match kind {
         Kind::Saved => Entry::Draft(store.save_draft(old, &content, now).unwrap()),

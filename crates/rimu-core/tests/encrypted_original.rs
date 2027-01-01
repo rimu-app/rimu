@@ -3,7 +3,7 @@
 
 use rimu_core::{AnswerKind, Core, Draft};
 use rimu_model::DocId;
-use rimu_store::{Flags, Location, MailboxId, MailboxRole};
+use rimu_store::{AccountId, DraftAttachment, DraftContent, Flags, Location, MailboxId, MailboxRole};
 
 const READER_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-reader.secret.key");
 const PGP_ENCRYPTED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-encrypted.eml");
@@ -21,6 +21,8 @@ struct Fixture {
     _dir: tempfile::TempDir,
     /// The core under test.
     core: Core,
+    /// The reader's account.
+    account: AccountId,
     /// The Inbox.
     inbox: MailboxId,
     /// The next UID to hand out.
@@ -35,7 +37,7 @@ impl Fixture {
         let account = core.store().add_account("reader@rimu.example", "Reader").unwrap();
         let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
         assert!(core.set_pgp_secret_key(account, Some(READER_KEY)));
-        Self { _dir: dir, core, inbox, next_uid: 1 }
+        Self { _dir: dir, core, account, inbox, next_uid: 1 }
     }
 
     /// Store a message the way sync does. Returns its id.
@@ -155,4 +157,125 @@ fn an_original_of_unknown_origin_in_an_encrypted_draft_is_protected() {
     f.core.set_pgp_secret_key(account, None);
     assert!(!f.core.opens_encrypted(doc).unwrap());
     assert!(answers(&f, Some(doc), true), "the key is gone, the original is not");
+}
+
+/// A draft that is to be encrypted and answers the sample message with
+/// everything that came with it.
+///
+/// Inputs: the core that has the message, the message, how it is answered
+/// and what the user wrote. Returns the draft as the editor saves it.
+fn with_original(f: &Fixture, doc: DocId, kind: AnswerKind, markdown: &str) -> DraftContent {
+    let original = f.core.encrypted_original(doc, kind).unwrap().unwrap();
+    DraftContent {
+        account: f.account,
+        from: None,
+        to: vec!["anna@petrova.example".into()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: original.subject,
+        markdown: markdown.into(),
+        in_reply_to: (kind == AnswerKind::Reply).then_some(doc),
+        quoted: Some(original.quoted),
+        attachments: original
+            .attachments
+            .into_iter()
+            .map(|file| DraftAttachment {
+                filename: file.filename,
+                mime: file.mime,
+                inline_cid: file.inline_cid,
+                reduce_file_size: false,
+                data: file.data,
+            })
+            .collect(),
+        encrypt: true,
+        may_hold_original: false,
+        adds_signature: None,
+    }
+}
+
+/// Save a draft and open its server copy on another Mac with the same key.
+///
+/// Inputs: the Mac it is saved on, the other Mac and the draft. Returns the
+/// draft as the other Mac has it.
+fn on_another_mac(f: &Fixture, other: &mut Fixture, content: &DraftContent) -> DraftContent {
+    let saved = f.core.store().save_draft(None, content, 1).unwrap();
+    let (raw, _) = f.core.saved_draft_message(saved, f.account, "rimu-draft-7@rimu.example").unwrap().unwrap();
+    open_server_draft(other, &raw)
+}
+
+/// Open a message of the server's Drafts mailbox to go on writing it.
+///
+/// Inputs: the core and the raw message. Returns the draft.
+fn open_server_draft(f: &mut Fixture, raw: &[u8]) -> DraftContent {
+    let drafts = f.core.store().upsert_mailbox(f.account, "Drafts", Some(MailboxRole::Drafts)).unwrap();
+    let location = Location { mailbox: drafts, uid: f.next_uid, flags: Flags::default(), modseq: None };
+    f.next_uid += 1;
+    let doc = f.core.ingest(&location, raw).unwrap().doc_id;
+    let draft = f.core.edit_draft_message(doc).unwrap().unwrap();
+    f.core.store().draft(draft).unwrap()
+}
+
+#[test]
+fn an_original_stays_apart_in_an_encrypted_draft_opened_on_another_mac() {
+    for sample in [PGP_ENCRYPTED, PGP_HTML] {
+        for kind in [AnswerKind::Reply, AnswerKind::Forward] {
+            for written in ["Thank you.\n\n> as you said", "\n\n"] {
+                for has_the_message in [true, false] {
+                    let (mut here, mut there) = (Fixture::new(), Fixture::new());
+                    let doc = here.store(sample);
+                    if has_the_message {
+                        there.store(sample);
+                    }
+                    let content = with_original(&here, doc, kind, written);
+                    let opened = on_another_mac(&here, &mut there, &content);
+                    let case = format!("{kind:?} {written:?} {has_the_message}");
+                    assert_eq!(opened.markdown.trim(), written.trim(), "{case}");
+                    let quoted = opened.quoted.clone().expect(&case);
+                    let original = content.quoted.clone().unwrap();
+                    assert_eq!(quoted.html.trim(), original.html.replace("\r\n", "\n").trim(), "{case}");
+                    assert_eq!(quoted.text.trim(), original.text.replace("\r\n", "\n").trim(), "{case}");
+                    let files = |draft: &DraftContent| {
+                        let mut files: Vec<_> = draft
+                            .attachments
+                            .iter()
+                            .map(|file| (file.filename.clone(), file.mime.clone(), file.data.clone()))
+                            .collect();
+                        files.sort();
+                        files
+                    };
+                    assert_eq!(files(&opened), files(&content), "{case}");
+                    assert!(opened.encrypt && !opened.may_hold_original, "{case}");
+                    // So opening the lock takes the original out there too.
+                    let answers = |draft: &DraftContent| {
+                        there.core.draft_answers_encrypted(draft.in_reply_to, true, &draft.markdown, true)
+                    };
+                    assert!(answers(&opened), "{case}");
+                    // And so it does on a third one, after it was saved there.
+                    let third = on_another_mac(&there, &mut Fixture::new(), &opened);
+                    assert_eq!((third.markdown.trim(), third.quoted.is_some()), (written.trim(), true), "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_encrypted_draft_that_may_hold_an_original_is_marked_until_the_lock_is_opened() {
+    let (mut here, mut there) = (Fixture::new(), Fixture::new());
+    let doc = here.store(PGP_ENCRYPTED);
+    let apart = with_original(&here, doc, AnswerKind::Reply, "Thank you.");
+    // As another mail program leaves it: the original is part of the text.
+    let quoted = apart.quoted.as_ref().unwrap();
+    let mixed = DraftContent { markdown: format!("Thank you.\n\n{}", quoted.text), quoted: None, ..apart.clone() };
+    let opened = on_another_mac(&here, &mut there, &mixed);
+    assert!(opened.encrypt && opened.may_hold_original && opened.quoted.is_none());
+    let id = there.core.store().save_draft(None, &opened, 2).unwrap();
+    assert!(there.core.store().draft(id).unwrap().may_hold_original);
+    // An open lock ends it.
+    let id = there.core.store().save_draft(Some(id), &DraftContent { encrypt: false, ..opened.clone() }, 3).unwrap();
+    assert!(!there.core.store().draft(id).unwrap().may_hold_original);
+    // Mail that was never encrypted is not marked.
+    let plain = b"From: reader@rimu.example\r\nTo: a@x.io\r\nMessage-ID: <p@x.io>\r\n\r\n> Lunch?\r\n\r\nYes\r\n";
+    let opened = open_server_draft(&mut there, plain);
+    assert!(!opened.encrypt && !opened.may_hold_original);
 }

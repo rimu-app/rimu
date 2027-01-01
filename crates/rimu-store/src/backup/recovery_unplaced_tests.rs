@@ -131,6 +131,7 @@ pub(super) fn unsent(message: &RemovedOutgoing) -> DraftContent {
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     }
 }

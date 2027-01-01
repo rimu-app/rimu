@@ -493,6 +493,7 @@ mod tests {
             quoted: None,
             attachments: Vec::new(),
             encrypt: false,
+            may_hold_original: false,
             adds_signature: None,
         };
         let draft = core.store().save_draft(None, &content, 100).unwrap();

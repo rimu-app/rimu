@@ -110,6 +110,7 @@ pub(super) mod tables {
             "quoted_text",
             "adds_signature",
             "encrypts",
+            "may_hold_original",
             "key",
             "files",
         ],
@@ -133,6 +134,7 @@ pub(super) mod tables {
             "quoted_text",
             "adds_signature",
             "encrypts",
+            "may_hold_original",
             "in_reply_to",
             "forward_of",
             "updated_at",
@@ -932,6 +934,7 @@ fn written_draft(
         adds_signature: row.int("adds_signature").map(|choice| choice != 0),
         // Damage never turns the lock off.
         encrypts: row.int("encrypts").map_or(!row.is_null("encrypts"), |closed| closed != 0),
+        may_hold_original: row.int("may_hold_original").map_or(!row.is_null("may_hold_original"), |may| may != 0),
         attachments,
         has_file_list,
         reply_to: reader.message_id(row.int("in_reply_to")),

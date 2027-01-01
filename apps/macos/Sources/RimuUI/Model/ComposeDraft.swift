@@ -100,6 +100,11 @@ public struct ComposeDraft: Equatable, Sendable {
     /// Whether the message is encrypted when it is sent: the lock after the
     /// From address is closed (`ComposeModel+Encryption`).
     public var encrypts: Bool = false
+    /// Whether the text, subject or files may hold parts of an encrypted
+    /// original that nothing tells apart from what the user added: the lock
+    /// is then opened only after the user was asked to check them
+    /// (`ComposeModel.openLock`). The core keeps it while `encrypts` is on.
+    public var mayHoldOriginal: Bool = false
 
     /// Create a draft.
     ///
@@ -149,6 +154,7 @@ public struct ComposeDraft: Equatable, Sendable {
         addsSignature = info.addsSignature
         answersEncrypted = info.answersEncrypted
         encrypts = info.encrypt
+        mayHoldOriginal = info.mayHoldOriginal
     }
 
     /// A new, empty message from an account, starting with its signature
@@ -221,7 +227,8 @@ public struct ComposeDraft: Equatable, Sendable {
             quoted: quoted,
             addsSignature: addsSignature,
             answersEncrypted: answersEncrypted,
-            encrypt: encrypts
+            encrypt: encrypts,
+            mayHoldOriginal: mayHoldOriginal
         )
     }
 

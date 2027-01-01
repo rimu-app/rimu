@@ -60,6 +60,7 @@ fn a_scheduled_draft_waits_for_its_time_marked_and_dated_then() {
                 quoted: None,
                 attachments: Vec::new(),
                 encrypt: false,
+                may_hold_original: false,
                 adds_signature: None,
             },
             1,
