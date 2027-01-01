@@ -71,6 +71,10 @@ public final class QuickReplyModel {
     /// Attachments that came with the core's draft (a forward's originals),
     /// replaced when the mode or target changes; the user's own stay.
     @ObservationIgnored private var coreAttachmentIDs: Set<UUID>
+    /// Whether it could not be told which files of a restored draft came
+    /// with its original, as the core did not give that; it is asked again
+    /// before the mode or message changes.
+    @ObservationIgnored private(set) var hasUnknownFiles: Bool
 
     /// Create a quick reply over a compose model whose Markdown is
     /// `userText` followed by the tail for `original`.
@@ -87,9 +91,11 @@ public final class QuickReplyModel {
     ///   - hasTail: Whether the draft ends with the generated tail.
     ///   - coreAttachmentIDs: The attachments that came with the core's
     ///     draft; `nil` when all of them did (a new box).
+    ///   - hasUnknownFiles: Whether some may have come with it that are not among those.
     public init(
         compose: ComposeModel, threadID: Int64, mode: QuickReplyMode, targetID: UInt64, newestID: UInt64?,
-        original: String, userText: String, isOpen: Bool, hasTail: Bool = true, coreAttachmentIDs: Set<UUID>? = nil
+        original: String, userText: String, isOpen: Bool, hasTail: Bool = true, coreAttachmentIDs: Set<UUID>? = nil,
+        hasUnknownFiles: Bool = false
     ) {
         self.hasTail = hasTail
         self.compose = compose
@@ -100,6 +106,7 @@ public final class QuickReplyModel {
         self.original = original
         self.userText = userText
         self.isOpen = isOpen
+        self.hasUnknownFiles = hasUnknownFiles
         self.coreAttachmentIDs = coreAttachmentIDs ?? Set(compose.draft.attachments.map(\.id))
         compose.forwardOf = Self.forwardOf(mode: mode, target: targetID)
         if isOpen {
@@ -255,6 +262,19 @@ public final class QuickReplyModel {
             }
         }
         return found
+    }
+
+    /// Tell which files of a restored draft came with its original, once the
+    /// core gives that.
+    ///
+    /// - Parameter files: The files the original comes with; `nil` when the
+    ///   core still cannot say.
+    func recognizeOriginalFiles(_ files: [DraftFile]?) {
+        guard hasUnknownFiles, let files else {
+            return
+        }
+        coreAttachmentIDs.formUnion(Self.originalAttachments(among: compose.draft.attachments, from: files))
+        hasUnknownFiles = false
     }
 
     /// Open the box and give the body the keyboard.
@@ -492,8 +512,10 @@ public final class QuickReplyModel {
     /// as it is between Reply and Reply all and from message to message;
     /// between a reply and a forward it starts over with the account's
     /// choice for the new kind of mail. An encrypted original the user put
-    /// in is left out again, with its files. A closed lock stays closed: an
-    /// answer that was to be encrypted never stops being that by itself.
+    /// in is left out again, with its files. When it is not known which
+    /// those are, all stay: the lock then opens only after the user checked
+    /// them, and an open one gets the note to do so now. A closed lock stays
+    /// closed: an answer that was to be encrypted never stops being that by itself.
     ///
     /// - Parameters:
     ///   - info: The core's reply or forward draft.
@@ -510,6 +532,8 @@ public final class QuickReplyModel {
         // The files of an encrypted original the user put in go with it.
         let gone: Set<UUID> = coreAttachmentIDs.union(compose.includedOriginal?.files ?? [])
         let own: [ComposeAttachment] = compose.draft.attachments.filter { !gone.contains($0.id) }
+        let mayKeepOriginals: Bool = hasUnknownFiles && compose.sendsEncryptedOriginal && !own.isEmpty
+        hasUnknownFiles = false
         compose.includedOriginal = nil
         compose.answerChanges += 1
         coreAttachmentIDs = Set(fresh.attachments.map(\.id))
@@ -531,7 +555,14 @@ public final class QuickReplyModel {
             fresh, from: compose.draft, attachments: fresh.attachments + own,
             markdown: QuickReplyText.join(user: userText, tail: tail(adding: adds)), addsSignature: adds)
         switched.encrypts = switched.encrypts || staysLocked
+        switched.mayHoldOriginal = switched.mayHoldOriginal || (mayKeepOriginals && switched.encrypts)
         compose.draft = switched
+        if mayKeepOriginals {
+            compose.wasAskedToCheck = false
+            if !switched.encrypts {
+                compose.additionFailed(EncryptedOriginalText.checkRest)
+            }
+        }
     }
 
     /// A draft switched to another mode or message: what the core's draft

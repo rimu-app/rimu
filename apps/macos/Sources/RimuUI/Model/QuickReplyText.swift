@@ -1,9 +1,20 @@
 import Foundation
+import RimuCore
 
 /// How a quick reply answers: the Figma "Quick reply" mode button's three modes.
 public enum QuickReplyMode: CaseIterable, Sendable {
     /// The kind of mail the mode writes, for the account's signature choices.
     public var kind: DraftKind {
+        switch self {
+        case .reply, .replyAll:
+            return .reply
+        case .forward:
+            return .forward
+        }
+    }
+
+    /// How the core calls this way to answer (`MailService.encryptedOriginal`).
+    var answerKind: AnswerKind {
         switch self {
         case .reply, .replyAll:
             return .reply

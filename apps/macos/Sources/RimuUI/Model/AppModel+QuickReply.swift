@@ -801,6 +801,7 @@ extension AppModel {
         let request: UUID = quick.beginRetarget(mode: mode, targetID: target, needsShown: needsShown)
         let conversation: Int64 = quick.threadID
         let read: Result<DraftInfo, Error> = await quickReplyDraft(mode, to: target)
+        let originalFiles: [DraftFile]? = quick.hasUnknownFiles ? await self.originalFiles(of: quick) : nil
         // The reader may not know yet what the store has. That holds for the
         // message the box answers already too: another mode takes its
         // recipients in place of those shown.
@@ -824,6 +825,7 @@ extension AppModel {
         }
         switch read {
         case .success(let info):
+            quick.recognizeOriginalFiles(originalFiles)
             quick.retarget(info, mode: mode, targetID: target)
             return .applied
         case .failure(let error):
@@ -923,6 +925,36 @@ extension AppModel {
         } catch {
             return .failure(error)
         }
+    }
+
+    /// Ask the core for the files that come with what a quick reply answers
+    /// now, in its present mode.
+    ///
+    /// - Parameter quick: The quick reply.
+    /// - Returns: The files of the core's draft and, when the box carries an
+    ///   encrypted original, of that; `nil` when either cannot be read.
+    private func originalFiles(of quick: QuickReplyModel) async -> [DraftFile]? {
+        let target: UInt64 = quick.targetID
+        let carriesEncrypted: Bool = quick.compose.sendsEncryptedOriginal
+        guard case .success(let fresh) = await quickReplyDraft(quick.mode, to: target) else {
+            return nil
+        }
+        guard carriesEncrypted else {
+            return fresh.attachments
+        }
+        let original: EncryptedOriginal? = await encryptedOriginal(of: target, kind: quick.mode.answerKind)
+        return original.map { fresh.attachments + $0.attachments }
+    }
+
+    /// Ask the core, off the main thread, for what an answer to encrypted mail leaves out.
+    ///
+    /// - Parameters:
+    ///   - target: The message answered.
+    ///   - kind: How it is answered.
+    /// - Returns: The original, or `nil` when there is none or it cannot be read.
+    private func encryptedOriginal(of target: UInt64, kind: AnswerKind) async -> EncryptedOriginal? {
+        let service: MailService = self.service
+        return (try? await Background.run { try service.encryptedOriginal(messageId: target, kind: kind) }) ?? nil
     }
 
     /// Say that the core could not make a reply (the usual notice) or a
@@ -1029,13 +1061,9 @@ extension AppModel {
             fresh = mode == .replyAll ? all : reply
         }
         // An encrypted original the user put in: its files are not the user's own.
-        let included: EncryptedOriginal?
-        if info.answersEncrypted, info.quoted != nil {
-            let kind: AnswerKind = entry.forwardOf == nil ? .reply : .forward
-            included = try? await Background.run { try service.encryptedOriginal(messageId: target, kind: kind) }
-        } else {
-            included = nil
-        }
+        let carriesEncrypted: Bool = info.answersEncrypted && info.quoted != nil
+        let included: EncryptedOriginal? =
+            carriesEncrypted ? await encryptedOriginal(of: target, kind: mode.answerKind) : nil
         let original: String? = fresh?.markdown
         // The draft's own choice; one saved before the choice existed follows the account.
         let accountSigns: Bool = signsByDefault(info.accountId, mode.kind)
@@ -1076,7 +1104,8 @@ extension AppModel {
                 compose: model, threadID: threadID, mode: mode, targetID: target, newestID: newest,
                 original: original ?? "", userText: user ?? info.markdown, isOpen: false, hasTail: user != nil,
                 coreAttachmentIDs: QuickReplyModel.originalAttachments(
-                    among: model.draft.attachments, from: fresh?.attachments ?? [])))
+                    among: model.draft.attachments, from: fresh?.attachments ?? []),
+                hasUnknownFiles: fresh == nil || (carriesEncrypted && included == nil)))
     }
 
     /// What a new quick reply would start with, as it reads after a save and

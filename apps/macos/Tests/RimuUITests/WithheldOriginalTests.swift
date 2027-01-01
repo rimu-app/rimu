@@ -40,6 +40,14 @@ final class WithheldOriginalTests: XCTestCase {
         return (app, quick)
     }
 
+    /// The names of a draft's attachments.
+    ///
+    /// - Parameter quick: The quick reply.
+    /// - Returns: The names, in order.
+    private func files(_ quick: QuickReplyModel) -> [String] {
+        quick.compose.draft.attachments.map(\.filename)
+    }
+
     // MARK: An original that is being read
 
     /// Ask for the original of a readable reply, change the reply while it
@@ -90,6 +98,74 @@ final class WithheldOriginalTests: XCTestCase {
         XCTAssertNotNil(fewer.compose.draft.quoted)
         let same: QuickReplyModel = try await including { _, quick in quick.setUserText("Agreed.") }
         XCTAssertNotNil(same.compose.draft.quoted)
+    }
+
+    // MARK: Files of unknown origin
+
+    /// Save a locked forward with the original in it.
+    ///
+    /// - Parameter service: The fake to save it in.
+    private func saveLockedForward(_ service: FakeMailService) async throws {
+        let (_, quick) = try await makeBox(service, .forward)
+        quick.setUserText("FYI")
+        quick.compose.attach([IncomingFile(filename: "mine.txt", mime: "text/plain", data: Data("mine".utf8))])
+        await quick.toggleEncryption()
+        XCTAssertEqual(files(quick), ["mine.txt", "terms.txt", "plan.png"])
+        await quick.compose.saveNow()
+    }
+
+    /// Files that could not be told apart when the draft was opened are told
+    /// apart before it becomes a reply.
+    func testARestoredForwardAsksForItsFilesAgain() async throws {
+        let service: FakeMailService = makeService()
+        try await saveLockedForward(service)
+        service.encryptionStore.onOriginal { throw RimuError.NotFound(message: "not now") }
+        let (app, quick) = try await makeBox(service, nil)
+        service.encryptionStore.onOriginal(nil)
+        await app.setQuickReplyMode(.reply)
+        XCTAssertEqual(quick.mode, .reply)
+        XCTAssertEqual(files(quick), ["mine.txt"])
+        XCTAssertFalse(quick.compose.draft.mayHoldOriginal)
+        await quick.toggleEncryption()
+        XCTAssertFalse(quick.compose.draft.encrypts)
+        XCTAssertEqual(files(quick), ["mine.txt"])
+        XCTAssertEqual(quick.userText, "FYI")
+    }
+
+    /// When they still cannot be, the reply stays locked until the user was
+    /// asked to check it, also after it was saved and opened again.
+    func testFilesOfUnknownOriginKeepTheLockClosedUntilTheyAreChecked() async throws {
+        let service: FakeMailService = makeService()
+        try await saveLockedForward(service)
+        service.encryptionStore.onOriginal { throw RimuError.NotFound(message: "not now") }
+        let (app, quick) = try await makeBox(service, nil)
+        await app.setQuickReplyMode(.reply)
+        XCTAssertEqual(files(quick), ["mine.txt", "terms.txt", "plan.png"], "nothing of the user's is lost")
+        XCTAssertTrue(quick.compose.draft.encrypts && quick.compose.draft.mayHoldOriginal)
+        await quick.compose.saveNow()
+
+        service.encryptionStore.onOriginal(nil)
+        let (_, again) = try await makeBox(service, nil)
+        await again.toggleEncryption()
+        XCTAssertTrue(again.compose.draft.encrypts)
+        XCTAssertEqual(again.compose.attachmentNotice, "Check the text, subject and attachments")
+        await again.toggleEncryption()
+        XCTAssertFalse(again.compose.draft.encrypts || again.compose.draft.mayHoldOriginal)
+    }
+
+    /// A readable forward with the original in it says so when it becomes a
+    /// reply and its files cannot be told apart.
+    func testAReadableReplyAsksToCheckFilesOfUnknownOrigin() async throws {
+        let service: FakeMailService = makeService()
+        let (_, first) = try await makeBox(service, .forward)
+        first.setUserText("FYI")
+        await first.toggleEncryptedOriginal()
+        await first.compose.saveNow()
+        service.encryptionStore.onOriginal { throw RimuError.NotFound(message: "not now") }
+        let (app, quick) = try await makeBox(service, nil)
+        await app.setQuickReplyMode(.reply)
+        XCTAssertEqual(files(quick), ["terms.txt", "plan.png"])
+        XCTAssertEqual(quick.compose.attachmentNotice, "Check the subject and attachments")
     }
 
     // MARK: A draft from another Mac
