@@ -94,6 +94,7 @@ pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};
 pub use rimu_extract::ScanKind;
 pub use rimu_mime::HeaderField;
 pub use rimu_mime::OutgoingAttachment;
+pub use rimu_mime::HIDDEN_SUBJECT;
 pub use rimu_mime::{AttachmentData, InlinePart};
 /// How much of the sender's design a rendered message keeps.
 pub use rimu_render::{Layout, OpenQuotes};

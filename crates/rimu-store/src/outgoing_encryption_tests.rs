@@ -57,14 +57,20 @@ fn a_message_keeps_how_it_is_to_be_encrypted_and_becomes_what_was_sent() {
     assert_eq!(store.outgoing_encryption(plain).unwrap(), None);
     store.cancel_outgoing(plain).unwrap();
 
-    assert!(!store.mark_outgoing_sent_encrypted(id, b"cipher", true).unwrap(), "not claimed");
+    assert!(!store.mark_outgoing_sent_encrypted(id, b"cipher", "[...]", true).unwrap(), "not claimed");
     assert!(store.claim_outgoing(id).unwrap());
     assert!(store.outgoing_raw(id).unwrap().ends_with(b"4471.\r\n"), "readable until the server has it");
-    assert!(store.mark_outgoing_sent_encrypted(id, b"cipher", true).unwrap());
+    assert_eq!(store.outgoing(id).unwrap().unwrap().subject, "The offer");
+    assert!(store.mark_outgoing_sent_encrypted(id, b"cipher", "[...]", true).unwrap());
     assert_eq!(store.outgoing_raw(id).unwrap(), b"cipher");
     let item = store.outgoing(id).unwrap().unwrap();
     assert_eq!((item.state, item.preview.as_str()), (OutboxState::Sent, ""));
     assert_eq!(store.outgoing_footer(id).unwrap(), None);
+    // The copy for Sent waits, also after a restart.
+    drop(store);
+    let store = Store::open(dir.path()).unwrap();
+    let waiting = store.outgoing_awaiting_copy(account).unwrap();
+    assert_eq!(waiting.iter().map(|item| item.subject.as_str()).collect::<Vec<_>>(), ["[...]"]);
     // Neither the readable message nor its file stays on the disk.
     let files = walk(dir.path());
     assert!(!files.iter().any(|bytes| bytes.windows(4).any(|part| part == b"4471") && bytes.starts_with(b"Subject")));

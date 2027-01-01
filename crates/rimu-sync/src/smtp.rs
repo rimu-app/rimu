@@ -3,7 +3,7 @@
 use mail_send::smtp::message::Parameters;
 use mail_send::smtp::AssertReply;
 use mail_send::{Credentials, SmtpClient, SmtpClientBuilder};
-use rimu_core::{Core, EncryptedForSending, SignedForSending};
+use rimu_core::{Core, EncryptedForSending, SignedForSending, HIDDEN_SUBJECT};
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Mutex;
@@ -393,7 +393,9 @@ where
                         if let Err(e) = blocking(|| core.store().note_encrypted_to(keys, now)) {
                             tracing::warn!(outbox = item.id.0, error = %e, "could not note the keys a message went to");
                         }
-                        blocking(|| core.store().mark_outgoing_sent_encrypted(item.id, &raw, needs_copy))
+                        blocking(|| {
+                            core.store().mark_outgoing_sent_encrypted(item.id, &raw, HIDDEN_SUBJECT, needs_copy)
+                        })
                     }
                 };
                 // Sent it is, whatever became of the entry.

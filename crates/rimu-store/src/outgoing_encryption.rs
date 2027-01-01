@@ -133,12 +133,19 @@ impl Store {
     /// Record that the server accepted a message that was encrypted for
     /// it, as [`Store::mark_outgoing_sent`] does for one sent as stored.
     ///
-    /// Inputs: the outbox id, the message as it was sent and whether a copy
-    /// must still be put in the Sent mailbox. In one transaction the entry
-    /// becomes the message as sent, so the copy in Sent is that one, and
-    /// the readable message is given up; its text goes from the entry too.
+    /// Inputs: the outbox id, the message as it was sent, the subject that
+    /// one shows and whether a copy must still be put in the Sent mailbox.
+    /// In one transaction the entry becomes the message as sent, so the copy
+    /// in Sent is that one, and the readable message is given up; its
+    /// subject and its text go from the entry too.
     /// Returns false, changing nothing, when the message is not being sent.
-    pub fn mark_outgoing_sent_encrypted(&self, id: OutboxId, sent: &[u8], needs_copy: bool) -> Result<bool> {
+    pub fn mark_outgoing_sent_encrypted(
+        &self,
+        id: OutboxId,
+        sent: &[u8],
+        subject: &str,
+        needs_copy: bool,
+    ) -> Result<bool> {
         if !needs_copy {
             return self.mark_outgoing_sent(id, false);
         }
@@ -154,10 +161,10 @@ impl Store {
                 .optional()?;
             let Some(readable) = readable else { return Ok(None) };
             tx.execute(
-                "UPDATE outbox SET content_hash = ?2, state = ?3, preview = '', footer = NULL, last_error = NULL,
-                                   delivery_doubt = 0, handed_over = 0
+                "UPDATE outbox SET content_hash = ?2, state = ?3, subject = ?4, preview = '', footer = NULL,
+                                   last_error = NULL, delivery_doubt = 0, handed_over = 0
                  WHERE id = ?1",
-                params![id.0, &hash.0[..], OutboxState::Sent.as_str()],
+                params![id.0, &hash.0[..], OutboxState::Sent.as_str(), subject],
             )?;
             let mut unused = drop_attached(tx, id)?;
             unused.push(readable);

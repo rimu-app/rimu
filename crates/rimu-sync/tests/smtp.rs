@@ -832,6 +832,7 @@ async fn mail_to_be_encrypted_goes_encrypted_or_not_at_all() {
     assert!(!delivered[0].data.contains("door code"), "{}", delivered[0].data);
     let copy = String::from_utf8(core.store().outgoing_raw(id).unwrap()).unwrap();
     assert!(copy.contains("-----BEGIN PGP MESSAGE-----") && !copy.contains("door code"), "{copy}");
+    assert_eq!(core.store().outgoing_awaiting_copy(account).unwrap()[0].subject, "[...]");
     let used = core.store().pgp_keys_for("anna@example.com").unwrap();
     assert!(used[0].encrypted_at.is_some());
 }
