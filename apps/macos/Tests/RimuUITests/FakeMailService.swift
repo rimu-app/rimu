@@ -272,6 +272,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var moveThreadHook: (@Sendable () -> Void)?
     /// Runs in `messageRow` once the row is read, outside the lock.
     var messageRowHook: (@Sendable () -> Void)?
+    /// The error `messageRow` throws, if set.
+    var messageRowError: Error?
     /// Run before `messageRow` reads the store.
     var beforeMessageRowHook: (@Sendable () -> Void)?
     /// The error `outgoingToDraft` throws, if set.
@@ -3469,6 +3471,18 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// Delete a stored message from every mailbox.
+    ///
+    /// - Parameter id: The message.
+    func purgeMessage(_ id: UInt64) {
+        locked {
+            messagesByID[id] = nil
+            for mailbox in contents.keys {
+                contents[mailbox]?.removeAll { $0 == id }
+            }
+        }
+    }
+
     /// Put messages in one conversation.
     ///
     /// - Parameters:
@@ -4736,6 +4750,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: The row naming its mailbox, or `nil` when unknown.
     func messageRow(messageId: UInt64) throws -> MessageRow? {
         locked { beforeMessageRowHook }?()
+        if let error = locked({ messageRowError }) { throw error }
         let found: MessageRow? = record("messageRow") {
             mailboxContaining(messageId).flatMap { _ in row(id: messageId, in: confirmedMailbox(of: messageId)) }
         }

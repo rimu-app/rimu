@@ -6,7 +6,7 @@ use std::path::Path;
 use rimu_model::ParsedMessage;
 use rimu_store::{
     AccountId, ActionId, BatchId, DeletionScope, Flags, Location, LostUndo, LostUndoKind, MailboxId, MailboxRole,
-    Refused, Store, SyncCursor,
+    Refused, Store, SyncCursor, TextSource,
 };
 
 /// An account with message 1 in the Inbox (UID 5), read to its end like the
@@ -98,6 +98,66 @@ fn a_lost_undo_is_told_once_also_after_a_restart() {
     drop(store);
     let store = Store::open(dir.path()).unwrap();
     assert_eq!(store.take_lost_undos(account).unwrap(), []);
+}
+
+/// What the list shows of an encrypted message from here on.
+///
+/// Inputs: the store, the subject and where that is from.
+fn relist(store: &Store, subject: &str, source: TextSource) {
+    let parsed = ParsedMessage { message_id: "a@x".into(), subject: subject.into(), ..Default::default() };
+    store.relist_message(1, &parsed, source).unwrap();
+}
+
+/// The subject told is the one a list may show by then, not the one from when
+/// the undo was given up. One from inside an encrypted message goes with the
+/// transaction that forbids to show it, also when the message is gone.
+#[test]
+fn a_lost_undo_is_told_with_the_subject_a_list_may_show() {
+    const SEARCH: &str = "search-encrypted-mail";
+    for gone_before in [false, true] {
+        for (relisted, gone_after) in [(false, false), (false, true), (true, false), (true, true)] {
+            let case = format!("gone before: {gone_before}, relisted: {relisted}, gone after: {gone_after}");
+            let f = Fixture::new();
+            let delete = || {
+                f.store.reset_mailbox(f.archive).unwrap();
+                f.store.purge_orphans(f.account).unwrap();
+                assert!(f.store.summaries(&[1]).unwrap().is_empty(), "{case}");
+            };
+            f.store.set_setting(SEARCH, "1").unwrap();
+            relist(&f.store, "The secret offer", TextSource::Inside);
+            f.store.reject_action(f.undone()).unwrap();
+            if gone_before {
+                delete();
+            }
+            f.store.set_setting_against_encrypted_text(SEARCH, "0").unwrap();
+            if relisted && !gone_before {
+                relist(&f.store, "...", TextSource::Outside);
+            }
+            if gone_after && !gone_before {
+                delete();
+            }
+            // Turned on again, a note that was cleared has nothing to show.
+            f.store.set_setting(SEARCH, "1").unwrap();
+            f.store.set_setting_against_encrypted_text(SEARCH, "0").unwrap();
+            let told: Vec<String> = f.take().into_iter().map(|lost| lost.subject).collect();
+            let is_there = !gone_before && !gone_after;
+            assert_eq!(told, [if relisted && is_there { "..." } else { "" }], "{case}");
+        }
+    }
+}
+
+/// What was never from inside an encrypted message stays when the search of
+/// encrypted mail is turned off, and a message that is gone keeps the subject
+/// it had as long as that is not turned off.
+#[test]
+fn a_lost_undo_keeps_a_subject_that_may_be_shown() {
+    let f = Fixture::new();
+    relist(&f.store, "Hello", TextSource::Plain);
+    f.store.reject_action(f.undone()).unwrap();
+    f.store.set_setting_against_encrypted_text("search-encrypted-mail", "0").unwrap();
+    f.store.reset_mailbox(f.archive).unwrap();
+    f.store.purge_orphans(f.account).unwrap();
+    assert_eq!(f.take(), [LostUndo { found_in: None, ..f.lost() }]);
 }
 
 /// It goes with its account, and is not told for another one.

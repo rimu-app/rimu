@@ -125,6 +125,27 @@ public final class ActivityLog {
         }
     }
 
+    /// Take the subjects out of the rows about lost Undos, here and in the
+    /// storage: some may be from inside encrypted mail, and a row does not
+    /// say which. What the rows say besides stays.
+    func forgetLostUndoSubjects() async {
+        // Rows the launch has not read yet are in the storage only.
+        await load()
+        let cleared: [ActivityEntry] = entries.map { entry in
+            guard let detail = entry.detail, !detail.message.isEmpty, ActivityReport.isLostUndo(entry) else {
+                return entry
+            }
+            return ActivityEntry(
+                id: entry.id, time: entry.time, accountID: entry.accountID, accountName: entry.accountName,
+                status: entry.status, text: entry.text, result: entry.result,
+                detail: ActivityErrorDetail(host: detail.host, message: "", fixable: detail.fixable))
+        }
+        if cleared != entries {
+            entries = cleared
+            store.replace(with: cleared.reversed())
+        }
+    }
+
     /// Show an error row with its details open, under the Errors filter and
     /// without a filter for another account.
     ///

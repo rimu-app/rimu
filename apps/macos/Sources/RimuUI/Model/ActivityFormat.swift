@@ -200,7 +200,7 @@ public enum ActivityFormat {
     /// The details block's text: the account and host on the first line, the
     /// raw message below ("Rimu OSS · accounts.google.com\ninvalid_grant…");
     /// for a lost Undo where the messages are, and their subjects
-    /// ("Rimu OSS · still in Archive\nHello").
+    /// ("Rimu OSS · still in Archive\nHello"), if they are still kept.
     ///
     /// - Parameter entry: An entry with details.
     /// - Returns: The text, or the empty string without details.
@@ -209,7 +209,7 @@ public enum ActivityFormat {
             return ""
         }
         let source: String = [entry.accountName, detail.host].compactMap { $0 }.joined(separator: " · ")
-        return source.isEmpty ? detail.message : "\(source)\n\(detail.message)"
+        return [source, detail.message].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     /// Plain text of what the window shows, for Copy log and Export log…:

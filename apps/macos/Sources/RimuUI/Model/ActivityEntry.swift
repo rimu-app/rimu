@@ -15,7 +15,8 @@ public struct ActivityErrorDetail: Codable, Equatable, Sendable {
     /// The server the error came from, when the app knows it; for a lost
     /// Undo, where the messages are now ("still in Archive").
     public var host: String?
-    /// The raw server or system message; for a lost Undo, the messages' subjects.
+    /// The raw server or system message; for a lost Undo, the messages'
+    /// subjects, or nothing once they were taken out (`ActivityLog.forgetLostUndoSubjects`).
     public var message: String
     /// Whether the user can fix it (a refused sign-in): the block offers "Fix".
     public var fixable: Bool

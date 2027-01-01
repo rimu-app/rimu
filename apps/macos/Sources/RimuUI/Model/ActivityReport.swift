@@ -106,6 +106,16 @@ public enum ActivityReport {
         ("Couldn't add label .* back to (\(number)messages?)", "Couldn't add a label back to $1"),
     ]
 
+    /// Whether an entry is about an Undo that was given up, so that its
+    /// details are subjects.
+    ///
+    /// - Parameter entry: The entry.
+    /// - Returns: `true` for one of `ActivityEvents.lostUndo`.
+    static func isLostUndo(_ entry: ActivityEntry) -> Bool {
+        entry.status == .error
+            && lostUndos.contains { rewrite(entry.text, matching: $0.pattern, as: $0.says) != nil }
+    }
+
     /// What an entry says, in known words only.
     ///
     /// - Parameter text: The entry's text.
@@ -128,7 +138,7 @@ public enum ActivityReport {
     private static func outcome(_ entry: ActivityEntry) -> String? {
         switch entry.status {
         case .error:
-            if lostUndos.contains(where: { rewrite(entry.text, matching: $0.pattern, as: $0.says) != nil }) {
+            if isLostUndo(entry) {
                 return nil
             }
             if let detail = entry.detail {

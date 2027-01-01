@@ -26,6 +26,9 @@
 //! UIDVALIDITY, one of several with a copy: the undo is then told as lost although
 //! the message was moved on.
 //!
+//! The user is told the subject a list may show by then ([`withheld!`]). The one
+//! kept in the note is for a message that is gone.
+//!
 //! Undone flag changes are not noted.
 
 use rimu_model::DocId;
@@ -37,6 +40,7 @@ use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::reading_order::{next_tick, read_since};
 use crate::types::{AccountId, MailboxId, MailboxRole};
+use crate::withheld::shown_subject;
 
 /// What a lost undo was to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -78,7 +82,7 @@ impl LostUndoKind {
 pub struct LostUndo {
     /// The message.
     pub message: DocId,
-    /// Its subject.
+    /// Its subject as a list may show it, empty when that is withheld.
     pub subject: String,
     /// What was to happen to it.
     pub kind: LostUndoKind,
@@ -121,13 +125,17 @@ pub(crate) fn note(tx: &Transaction<'_>, opposite: &Action, outcome: Outcome) ->
         Outcome::Unsure { since: None } => (next_tick(tx)?, true),
     };
     tx.execute(
-        "INSERT INTO lost_undo (account_id, action_id, message_id, subject, kind, source_mailbox_id,
-                                target_mailbox_id, target_name, read_after, unsure, settling_actions,
-                                newest_mailbox)
-         SELECT ?1, ?2, m.id, m.subject, ?4, ?5, b.id, b.name, ?7, ?8,
-                coalesce((SELECT settling_actions FROM action WHERE id = ?2), '[]'),
-                (SELECT id FROM mailbox_id_floor WHERE one = 1)
-         FROM message m, mailbox b WHERE m.id = ?3 AND b.id = ?6",
+        concat!(
+            "INSERT INTO lost_undo (account_id, action_id, message_id, subject, kind, source_mailbox_id,
+                                    target_mailbox_id, target_name, read_after, unsure, settling_actions,
+                                    newest_mailbox)
+             SELECT ?1, ?2, m.id, ",
+            shown_subject!("m"),
+            ", ?4, ?5, b.id, b.name, ?7, ?8,
+                    coalesce((SELECT settling_actions FROM action WHERE id = ?2), '[]'),
+                    (SELECT id FROM mailbox_id_floor WHERE one = 1)
+             FROM message m, mailbox b WHERE m.id = ?3 AND b.id = ?6"
+        ),
         params![
             opposite.account.0,
             opposite.id.0,
@@ -138,6 +146,21 @@ pub(crate) fn note(tx: &Transaction<'_>, opposite: &Action, outcome: Outcome) ->
             read_after,
             unsure,
         ],
+    )?;
+    Ok(())
+}
+
+/// Take what may be from inside an encrypted message out of the notes, when that
+/// may not be shown any more.
+///
+/// Input: the transaction that forbids it. A note gets the subject its message has
+/// now if that is known to say nothing from inside, and otherwise none: nobody can
+/// tell any more where the subject of a message that is gone was from.
+pub(crate) fn forget_encrypted_subjects(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute(
+        "UPDATE lost_undo SET subject = coalesce(
+             (SELECT m.subject FROM message m WHERE m.id = lost_undo.message_id AND m.outside_only = 1), '')",
+        [],
     )?;
     Ok(())
 }
@@ -376,11 +399,15 @@ impl Store {
     /// forgotten. One whose mailboxes have to be read first stays for a later
     /// call, and so does one that a queued action of the user would settle.
     /// Returns the others in the order they were given up, each message once
-    /// for the same undo.
+    /// for the same undo and with the subject a list may show of it now.
     pub fn take_lost_undos(&self, account: AccountId) -> Result<Vec<LostUndo>> {
-        const NOTED: &str = "SELECT id, action_id, message_id, subject, kind, source_mailbox_id, target_mailbox_id,
-                                    target_name, read_after, unsure
-                             FROM lost_undo WHERE account_id = ?1 ORDER BY id";
+        const NOTED: &str = concat!(
+            "SELECT l.id, l.action_id, l.message_id, coalesce((SELECT ",
+            shown_subject!("m"),
+            " FROM message m WHERE m.id = l.message_id), l.subject), l.kind, l.source_mailbox_id,
+                    l.target_mailbox_id, l.target_name, l.read_after, l.unsure
+             FROM lost_undo l WHERE l.account_id = ?1 ORDER BY l.id"
+        );
         if !self.read(|conn| Ok(conn.prepare_cached(NOTED)?.exists([account.0])?))? {
             return Ok(Vec::new());
         }
@@ -414,7 +441,7 @@ impl Store {
     }
 }
 
-/// Read a row of `lost_undo`.
+/// Read a row of `lost_undo`, as [`Store::take_lost_undos`] selects it.
 ///
 /// Input: the row. Returns the note; the inner error reports an unknown kind.
 fn noted_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Noted>> {

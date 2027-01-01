@@ -207,6 +207,54 @@ final class LostUndoTests: XCTestCase {
         XCTAssertEqual(model.activity.errorCount, 0)
     }
 
+    /// The subjects are those the lists show when it is told: the search of
+    /// encrypted mail may be off since the core named them.
+    func testTheSubjectIsTheOneShownByThen() async {
+        let (service, model) = await makeApp()
+        service.updateMessage(1) { $0.subject = "..." }
+        await model.tellLostUndos([lost(1), lost(2), lost(99)], accountID: 1, accountName: "Work")
+        XCTAssertEqual(model.activity.entries.first?.detail?.message, "...\nSubject 2\nSubject 99", "99 is gone")
+
+        service.messageRowError = RimuError.Storage(message: "disk")
+        await model.tellLostUndos([lost(1)], accountID: 1, accountName: "Work")
+        XCTAssertEqual(model.activity.entries.first?.detail?.message, "(no subject)")
+    }
+
+    /// Turning the search of encrypted mail off takes the subjects out of the
+    /// log, in the window and on disk, also of rows from an earlier launch.
+    /// Turning it on leaves them, and other errors keep their details.
+    func testTurningTheSearchOffForgetsTheSubjects() async {
+        let now: Date = Date()
+        let error: ActivityEntry = ActivityEntry(
+            time: now, accountID: 1, accountName: "Work", status: .error, text: "Sign-in failed", result: nil,
+            detail: ActivityErrorDetail(host: "imap.example.com", message: "invalid_grant", fixable: true))
+        let earlier: ActivityEntry = ActivityEvents.lostUndo(
+            accountID: 1, accountName: "Work",
+            group: LostUndoGroup(action: .addLabel, target: "Travel", foundIn: nil, subjects: ["Offer"]),
+            now: now.addingTimeInterval(-3600))
+        let storage: MemoryActivityLogStorage = MemoryActivityLogStorage(entries: [earlier, error])
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com", displayName: "Work")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: 11, accountID: 1, name: "Archived mail", kind: .archive)
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "secret" }),
+            activityStorage: storage)
+        await model.tellLostUndos([lost(1)], accountID: 1, accountName: "Work")
+
+        model.setSearchEncryptedMail(true)
+        await model.encryption.searchChoiceWriter?.value
+        XCTAssertEqual(model.activity.entries.first?.detail?.message, "Subject 1")
+
+        model.setSearchEncryptedMail(false)
+        await model.encryption.searchChoiceWriter?.value
+        XCTAssertEqual(model.activity.entries.map(\.detail?.message), ["", "invalid_grant", ""])
+        XCTAssertEqual(model.activity.entries.map(\.text).first, "Couldn't move 1 message back to Inbox")
+        XCTAssertEqual(model.activity.entries.first.map(ActivityFormat.detailText), "Work · still in Archive")
+        XCTAssertEqual(storage.stored, model.activity.entries.reversed())
+    }
+
     // MARK: The toast
 
     /// "Details" opens the Activity window under Errors with the row's

@@ -149,6 +149,7 @@ impl Store {
     /// looked at yet to tell, in one transaction. The indexes count as stale
     /// for them, and the system's search is to drop those that are withheld
     /// from now on; it gets them again once it is known what may be shown.
+    /// Undos that were given up keep no subject from inside (`lost_undos`).
     ///
     /// Inputs: the setting's name and value, as [`Store::set_setting`].
     pub fn set_setting_against_encrypted_text(&self, name: &str, value: &str) -> Result<()> {
@@ -165,7 +166,7 @@ impl Store {
                 .query_map([], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
             withheld.into_iter().try_for_each(|id| crate::encrypted_mail::leave_system_search(tx, id))?;
-            Ok(())
+            crate::lost_undos::forget_encrypted_subjects(tx)
         })
     }
 }

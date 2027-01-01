@@ -191,6 +191,35 @@ fn a_signed_part_inside_the_encryption_is_checked_too() {
     assert_eq!(f.core.signing_status(unsigned).unwrap(), None);
 }
 
+/// The warning about an undo that was given up while encrypted mail was
+/// searched names the message as the list does once that is off, also after a
+/// restart.
+#[test]
+fn a_lost_undo_says_nothing_from_inside_once_search_is_off() {
+    for restarts in [false, true] {
+        let mut f = Fixture::with_keys();
+        let account = acct(&f.core, READER);
+        let archive = f.core.store().upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+        f.core.set_search_encrypted_mail(true).unwrap();
+        let doc = f.inbox(PGP_ENCRYPTED);
+        assert_eq!(f.row(doc).subject, "Offer for the studio");
+        let archived = f.core.store().enqueue_move(f.inbox, doc, archive, 0, 0).unwrap();
+        f.core.store().complete_copied_action(archived, 1, 8).unwrap();
+        let undo = f.core.store().reverse_action(archived, 0).unwrap().unwrap();
+        f.core.store().reject_action(undo).unwrap();
+
+        f.core.set_search_encrypted_mail(false).unwrap();
+        let Fixture { _dir: dir, mut core, .. } = f;
+        if restarts {
+            drop(core);
+            core = Core::open(dir.path()).unwrap();
+        }
+        let told = core.store().take_lost_undos(account).unwrap();
+        let subjects: Vec<&str> = told.iter().map(|lost| lost.subject.as_str()).collect();
+        assert_eq!(subjects, ["..."], "restarted: {restarts}");
+    }
+}
+
 #[test]
 fn nothing_from_inside_is_stored_unless_search_is_turned_on() {
     let mut f = Fixture::with_keys();
