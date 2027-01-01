@@ -691,8 +691,8 @@ for and which.
 9788). Once the message is sent, the outbox too keeps only what was sent.
 
 **Drafts** go to the server as they are while the lock is open. With the lock
-closed the copy is encrypted to the user alone, with the subject hidden. If the
-user has no key for that now, the draft stays on this Mac. Two copies that
+closed the copy is encrypted to the user alone, with the subject and Bcc hidden.
+If the user has no key for that now, the draft stays on this Mac. Two copies that
 differ only in the lock are two versions.
 
 ## Bridge

@@ -211,30 +211,56 @@ pub(crate) fn is_subject_field(line: &[u8]) -> bool {
         && line[7..].iter().find(|byte| !matches!(byte, b' ' | b'\t')) == Some(&b':')
 }
 
+/// Whether a header line starts the `Bcc` field.
+///
+/// Input: a field's first line. Returns whether its name is `Bcc`,
+/// ignoring ASCII case.
+pub(crate) fn is_bcc_field(line: &[u8]) -> bool {
+    line.len() >= 4
+        && line[..3].eq_ignore_ascii_case(b"bcc")
+        && line[3..].iter().find(|byte| !matches!(byte, b' ' | b'\t')) == Some(&b':')
+}
+
+/// Header fields from inside an encrypted message.
+///
+/// Inputs: the decrypted MIME entity and which fields are wanted, by their
+/// first line. When the entity is a signed message (`multipart/signed`)
+/// without them, its first part is asked. Returns the fields as they stand
+/// there; empty when there are none.
+fn inner_fields(entity: &[u8], wanted: fn(&[u8]) -> bool) -> Vec<u8> {
+    let mut fields = Vec::new();
+    copy_fields(entity, &mut fields, wanted);
+    if fields.is_empty() {
+        if let Some(SignedMessage::Detached { content, .. }) = signed_message(entity) {
+            copy_fields(&content, &mut fields, wanted);
+        }
+    }
+    fields
+}
+
 /// Put the content of an encrypted message under the message's header.
 ///
 /// Inputs: the raw message and the decrypted MIME entity. As
-/// [`with_body_entity`], with one more thing taken from the entity: its
-/// `Subject`, when it has one. Mail programs that encrypt put the real
+/// [`with_body_entity`], with two more things taken from the entity: its
+/// `Subject`, when it has one, and its `Bcc`, when the message has none
+/// outside (a draft of Rimu's keeps it inside only). Mail programs that encrypt put the real
 /// subject inside the encryption and a placeholder ("...") outside, so
 /// the inner one is the subject to show. When the entity is a signed
 /// message (`multipart/signed`), its first part has the subject. Nothing
 /// else comes from inside: who the message is from stays what the outer
 /// header says. Returns the message to read.
 pub fn with_decrypted_entity(raw: &[u8], entity: &[u8]) -> Vec<u8> {
-    let mut subject = Vec::new();
-    copy_fields(entity, &mut subject, is_subject_field);
-    if subject.is_empty() {
-        if let Some(SignedMessage::Detached { content, .. }) = signed_message(entity) {
-            copy_fields(&content, &mut subject, is_subject_field);
-        }
+    let mut inside = inner_fields(entity, is_subject_field);
+    let has_subject = !inside.is_empty();
+    if header_values(raw, "Bcc").is_empty() {
+        inside.extend(inner_fields(entity, is_bcc_field));
     }
-    if subject.is_empty() {
+    if inside.is_empty() {
         return with_body_entity(raw, entity);
     }
     let mut out = Vec::with_capacity(raw.len().min(MAX_HEADER_BYTES) + entity.len());
-    copy_fields(raw, &mut out, |line| !is_content_field(line) && !is_subject_field(line));
-    out.extend_from_slice(&subject);
+    copy_fields(raw, &mut out, |line| !is_content_field(line) && !(has_subject && is_subject_field(line)));
+    out.extend_from_slice(&inside);
     let body = copy_fields(entity, &mut out, is_content_field);
     out.extend_from_slice(b"\r\n");
     out.extend_from_slice(body);

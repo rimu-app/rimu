@@ -512,7 +512,7 @@ fn saved_for_server(person: &Person) -> Option<Vec<u8>> {
         from: None,
         to: vec![ANNA.into()],
         cc: Vec::new(),
-        bcc: Vec::new(),
+        bcc: vec!["hidden@example.test".into()],
         subject: "The door".into(),
         markdown: "The code is **4471**.".into(),
         in_reply_to: None,
@@ -534,12 +534,14 @@ fn a_draft_with_its_lock_closed_leaves_encrypted_to_its_writer_or_not_at_all() {
     for person in [with_key, with_certificate] {
         let raw = saved_for_server(&person).unwrap();
         assert!(!holds(&raw, "code is") && !holds(&raw, "The door") && holds(&raw, "rimu-draft-1@rimu.example"));
+        assert!(!holds(&raw, "hidden@example.test") && !holds(&raw, "Bcc:"), "{}", String::from_utf8_lossy(&raw));
         // Another Mac with the key goes on writing it; one without leaves it.
         let copy = String::from_utf8(raw).unwrap().replace("rimu-draft-1@", "rimu-draft-2@");
         let there = person.receive("Drafts", MailboxRole::Drafts, 7, copy.as_bytes());
         let opened = person.core.edit_draft_message(there).unwrap().unwrap();
         let content = person.core.store().draft(opened).unwrap();
         assert_eq!((content.subject.as_str(), content.encrypt), ("The door", true));
+        assert_eq!((content.to, content.bcc), (vec![ANNA.to_string()], vec!["hidden@example.test".to_string()]));
         assert!(content.markdown.contains("The code is **4471**."), "{}", content.markdown);
         let other = Person::new(ME);
         let there = other.receive("Drafts", MailboxRole::Drafts, 7, copy.as_bytes());

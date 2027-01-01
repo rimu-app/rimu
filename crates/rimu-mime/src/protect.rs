@@ -5,7 +5,8 @@
 //! What gets encrypted is the message's body together with a copy of its
 //! header. The header outside keeps what mail servers need and is honest
 //! about everything but the subject, which reads [`HIDDEN_SUBJECT`]: the
-//! standard's baseline policy. The fields outside are listed inside too
+//! standard's baseline policy. The hidden recipients of a draft are not
+//! outside at all. The fields outside are listed inside too
 //! (`HP-Outer`), so a reader can tell what was visible on the way.
 //!
 //! A mail program that does not know the standard shows the outer subject.
@@ -18,7 +19,7 @@ use base64::Engine;
 
 use crate::header_fields::header_values;
 use crate::legacy_display::with_legacy_display;
-use crate::signed::{copy_fields, is_content_field, is_subject_field, with_crlf};
+use crate::signed::{copy_fields, is_bcc_field, is_content_field, is_subject_field, with_crlf};
 
 /// What the subject of an encrypted message reads outside the encryption.
 pub const HIDDEN_SUBJECT: &str = "[...]";
@@ -47,12 +48,13 @@ fn is_outside_only(line: &[u8]) -> bool {
 /// The header fields of an encrypted message outside the encryption.
 ///
 /// Input: the raw message as it was built. Returns its header fields
-/// without the `Content-` ones, the subject replaced by
+/// without the `Content-` ones and `Bcc`, which only a draft has and whose
+/// server has no need to know it, the subject replaced by
 /// [`HIDDEN_SUBJECT`], every line ending in CRLF.
 fn outer_header(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     copy_fields(raw, &mut out, |line| {
-        !is_content_field(line) && !is_subject_field(line) && !starts_field(line, b"hp-outer:")
+        !is_content_field(line) && !is_subject_field(line) && !is_bcc_field(line) && !starts_field(line, b"hp-outer:")
     });
     out.extend_from_slice(format!("Subject: {HIDDEN_SUBJECT}\r\n").as_bytes());
     with_crlf(&out)
@@ -221,6 +223,28 @@ mod tests {
         assert_eq!(read.subject, "Über the offer");
         assert_eq!(read.attachments.len(), 1);
         assert!(read.body_text.starts_with("The door code is 4471."), "{}", read.body_text);
+    }
+
+    #[test]
+    fn the_hidden_recipients_of_a_draft_are_inside_only() {
+        let text = String::from_utf8(built("The offer")).unwrap();
+        for bcc in ["Bcc: hidden@petrova.example", "BCC :\r\n hidden@petrova.example"] {
+            let raw = text.replacen("Subject:", &format!("{bcc}\r\nSubject:"), 1).into_bytes();
+            let entity = protected_entity(&raw);
+            for sent in [encrypted_pgp_message(&raw, "armor"), encrypted_smime_message(&raw, b"cms")] {
+                let outside = String::from_utf8_lossy(&sent).to_ascii_lowercase();
+                assert!(!outside.contains("bcc") && !outside.contains("hidden@"), "{outside}");
+                let read = parse_message(&with_decrypted_entity(&sent, &entity), &no_extract).unwrap();
+                assert_eq!(read.bcc.len(), 1, "{bcc}");
+                assert_eq!((read.bcc[0].email.as_deref(), read.to.len()), (Some("hidden@petrova.example"), 2));
+            }
+            assert!(!String::from_utf8_lossy(&entity).to_ascii_lowercase().contains("hp-outer: bcc"));
+        }
+        // What is outside already is not taken twice.
+        let outside = text.replacen("Subject:", "Bcc: a@x.io\r\nSubject:", 1);
+        let read = with_decrypted_entity(outside.as_bytes(), b"Bcc: b@x.io\r\nContent-Type: text/plain\r\n\r\nHi\r\n");
+        let bcc = parse_message(&read, &no_extract).unwrap().bcc;
+        assert_eq!(bcc.iter().filter_map(|one| one.email.as_deref()).collect::<Vec<_>>(), ["a@x.io"]);
     }
 
     #[test]

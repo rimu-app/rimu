@@ -772,7 +772,7 @@ impl Core {
     /// its `Bcc` header so the recipients survive on the server (it is never
     /// what gets sent), and the draft's revision it was made from, to pass to
     /// [`rimu_store::Store::mark_draft_uploaded`]. A draft that is to be sent encrypted is
-    /// encrypted to the user's own key. Returns `None` when nothing may be
+    /// encrypted to the user's own key, its `Bcc` inside only. Returns `None` when nothing may be
     /// uploaded there: the draft is gone, it now belongs to another account,
     /// or it is to be encrypted and none of the user's keys can be used now. If the message it replied to is gone, the draft is
     /// rendered without threading headers; a draft answering a file
