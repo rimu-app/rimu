@@ -126,6 +126,8 @@ struct ZenComposeView: View {
                 VimModeLabel(vim: model.vim, padding: 0)
             }
             Text(model.zenRecipients)
+                .help(model.zenRecipientList)
+                .accessibilityLabel(model.zenRecipientList)
             Text(model.wordCount == 1 ? "1 word" : "\(model.wordCount) words")
             if let attachments = model.zenAttachments {
                 Text(attachments)

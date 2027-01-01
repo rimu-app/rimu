@@ -184,6 +184,23 @@ final class ZenTests: XCTestCase {
         XCTAssertEqual(model.zenRecipients, "To ann@example.net +2")
     }
 
+    /// Nobody who gets the message is left out because of their field.
+    func testTheFooterCountsCcAndBcc() async throws {
+        let model: ComposeModel = try await answer(makeService(), .forward)
+        XCTAssertEqual(model.zenRecipientList, "No recipients")
+        model.setAddresses(.to, "ann@example.net, ")
+        model.setAddresses(.cc, "carl@example.net")
+        XCTAssertEqual(model.zenRecipients, "To ann@example.net +1")
+        model.setAddresses(.bcc, "dee@example.net, eli@example.net, ")
+        XCTAssertEqual(model.zenRecipients, "To ann@example.net +3")
+        XCTAssertEqual(
+            model.zenRecipientList, "To ann@example.net\nCc carl@example.net\nBcc dee@example.net, eli@example.net")
+        model.setAddresses(.to, "")
+        XCTAssertEqual(model.zenRecipients, "Cc carl@example.net +2")
+        model.setAddresses(.cc, "")
+        XCTAssertEqual(model.zenRecipients, "Bcc dee@example.net +1")
+    }
+
     // MARK: Attachments
 
     /// Nothing, "1 attachment", "2 attachments".

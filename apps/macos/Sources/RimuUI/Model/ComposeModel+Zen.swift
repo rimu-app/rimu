@@ -39,16 +39,40 @@ extension ComposeModel {
         return isZenOriginalOpen ? .open : .closed(caption: caption)
     }
 
-    /// The recipients for the Zen footer: "To Anna Petrova", "To Anna
-    /// Petrova +2" or "No recipients". A valid address still being typed counts.
+    /// The recipients for the Zen footer, which shows no address field: "To
+    /// Anna Petrova", "To Anna Petrova +2" or "No recipients". The first one
+    /// stands with the name of their field, To before Cc before Bcc; the
+    /// number counts all the others, whichever field they are in.
     var zenRecipients: String {
-        let typed: String = typing(in: .to).trimmingCharacters(in: .whitespaces)
-        let last: String? = AddressList.address(in: typed)
-        let labels: [String] = chips(in: .to).map(\.label) + [last.map { knownName(of: $0) ?? $0 }].compactMap { $0 }
-        guard let first = labels.first else {
+        let recipients: [(field: AddressField, label: String)] = AddressField.allCases.flatMap { field in
+            zenRecipients(in: field).map { (field, $0.label) }
+        }
+        guard let first = recipients.first else {
             return "No recipients"
         }
-        return labels.count > 1 ? "To \(first) +\(labels.count - 1)" : "To \(first)"
+        let name: String = "\(first.field.label) \(first.label)"
+        return recipients.count > 1 ? "\(name) +\(recipients.count - 1)" : name
+    }
+
+    /// Everybody the message goes to as they were entered, a line for each
+    /// field that has someone: the footer's tooltip and what VoiceOver reads there.
+    var zenRecipientList: String {
+        let lines: [String] = AddressField.allCases.compactMap { field in
+            let entries: [String] = zenRecipients(in: field).map(\.entry)
+            return entries.isEmpty ? nil : "\(field.label) \(entries.joined(separator: ", "))"
+        }
+        return lines.isEmpty ? zenRecipients : lines.joined(separator: "\n")
+    }
+
+    /// A field's recipients. A valid address still being typed counts.
+    ///
+    /// - Parameter field: The field.
+    /// - Returns: Each one as entered and as their chip names them, in order.
+    private func zenRecipients(in field: AddressField) -> [(entry: String, label: String)] {
+        let typed: String = typing(in: field).trimmingCharacters(in: .whitespaces)
+        let last: [(entry: String, label: String)] =
+            AddressList.address(in: typed).map { [(typed, knownName(of: $0) ?? $0)] } ?? []
+        return chips(in: field).map { ($0.entry, $0.label) } + last
     }
 
     /// The attachments for the Zen footer: "1 attachment", "2 attachments";
