@@ -117,8 +117,8 @@ final class PreviewFilesTests: XCTestCase {
         XCTAssertEqual(names, ["a.txt"])
     }
 
-    /// With the main window closed nothing shows a preview, so no copy of it
-    /// is written; Open still works, and a preview does once the window is back.
+    /// With no window open nothing shows a preview, so no copy of it is
+    /// written; Open still works, and a preview does once the window is back.
     func testNoCopyIsWrittenThatNothingShows() async throws {
         let model: AppModel = makeModel().model
         model.leaveQuestions(of: model.mainWindow)
@@ -131,6 +131,89 @@ final class PreviewFilesTests: XCTestCase {
         model.mainWindowOpened()
         await model.perform(.preview, messageID: 1, index: 0)
         XCTAssertEqual(names, ["a.txt", "b.txt"])
+    }
+
+    /// Open a message window of message 1 and give it the keyboard.
+    ///
+    /// - Parameter model: The model.
+    /// - Returns: The window.
+    private func openWindow(_ model: AppModel) throws -> MailTab {
+        let window: MailTab = MailTab(row: try XCTUnwrap((model.service as? FakeMailService)?.message(1)), service: model.service)
+        model.messageWindows.open(window)
+        model.messageWindows.focus(window.id)
+        return window
+    }
+
+    /// With the main window closed Quick Look is shown over the message
+    /// window it was asked for in, and goes with that one only.
+    func testAMessageWindowShowsQuickLookWithoutTheMainWindow() async throws {
+        let model: AppModel = makeModel().model
+        let window: MailTab = try openWindow(model)
+        let other: MailTab = try openWindow(model)
+        model.messageWindows.focus(window.id)
+        model.leaveQuestions(of: model.mainWindow)
+        model.quickLookWindowClosed(.main)
+        let shown: URL? = await model.perform(.preview, messageID: 1, index: 0)
+        XCTAssertNotNil(shown)
+        XCTAssertEqual(model.quickLookFile(over: .message(window.id)), shown)
+        XCTAssertNil(model.quickLookFile(over: .message(other.id)))
+
+        // It stays where it is when the main window is back or another window closes.
+        model.mainWindowOpened()
+        XCTAssertFalse(model.quickLookWindowClosed(.message(other.id)))
+        let second: URL? = await model.perform(.preview, messageID: 1, index: 1)
+        XCTAssertEqual(model.quickLookFile(over: .message(window.id)), second)
+        XCTAssertNil(model.quickLookFile(over: .main))
+        XCTAssertTrue(model.quickLookWindowClosed(.message(window.id)))
+        await removals(of: model)
+        XCTAssertNil(model.quickLookURL)
+        XCTAssertEqual(names, [])
+    }
+
+    /// With the main window open that one shows it, as for its own mail.
+    func testTheMainWindowShowsQuickLookForAMessageWindow() async throws {
+        let model: AppModel = makeModel().model
+        let window: MailTab = try openWindow(model)
+        let shown: URL? = await model.perform(.preview, messageID: 1, index: 0)
+        XCTAssertNotNil(shown)
+        XCTAssertEqual(model.quickLookFile(over: .main), shown)
+        XCTAssertFalse(model.quickLookWindowClosed(.message(window.id)))
+        XCTAssertEqual(model.quickLookURL, shown)
+        XCTAssertTrue(model.quickLookWindowClosed(.main))
+        XCTAssertNil(model.quickLookURL)
+    }
+
+    /// A preview still being read when the window it was asked for in closes
+    /// is not shown over another one; one asked for elsewhere is.
+    func testAPreviewGoesWithItsWindow() async throws {
+        for closesItsOwn in [true, false] {
+            let (service, model): (FakeMailService, AppModel) = makeModel()
+            let window: MailTab = try openWindow(model)
+            let gate: DispatchSemaphore = DispatchSemaphore(value: 0)
+            let isHeld: LockedBox<Bool> = LockedBox(false)
+            service.attachmentHook = {
+                isHeld.update { $0 = true }
+                gate.wait()
+            }
+            let late: Task<URL?, Never> = Task { await model.perform(.preview, messageID: 1, index: 0) }
+            while !isHeld.value {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            service.attachmentHook = nil
+            if closesItsOwn {
+                model.quickLookWindowClosed(.message(window.id))
+            } else {
+                model.leaveQuestions(of: model.mainWindow)
+                model.quickLookWindowClosed(.main)
+            }
+            gate.signal()
+            let shown: URL? = await late.value
+            XCTAssertEqual(shown == nil, closesItsOwn)
+            XCTAssertEqual(model.quickLookFile(over: .message(window.id)), shown)
+            XCTAssertEqual(names, closesItsOwn ? [] : ["a.txt"])
+            model.closeQuickLook()
+            await removals(of: model)
+        }
     }
 
     /// A preview still being read when Quick Look is closed, or when another

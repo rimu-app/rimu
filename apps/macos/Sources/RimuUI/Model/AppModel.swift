@@ -147,7 +147,7 @@ public final class AppModel {
     @ObservationIgnored let pendingSearchChoice: PendingSearchChoice
     /// How often the main window was closed (`MailWindow`).
     private(set) var mainWindowClosings: Int = 0
-    /// Whether the main window is open, which shows what Quick Look has. It opens with the app.
+    /// Whether the main window is open. It opens with the app.
     @ObservationIgnored private(set) var hasMainWindow: Bool = true
     /// Deleting for good: the open confirmation and what the shown Trash holds (see `AppModel+Deletion`).
     let deletion: DeletionModel = DeletionModel()
@@ -266,6 +266,8 @@ public final class AppModel {
     /// The attachment file Quick Look shows; `nil` when the panel is closed
     /// (`showInQuickLook(_:)`, `closeQuickLook()`).
     public internal(set) var quickLookURL: URL?
+    /// The window it is shown over (see `AppModel+QuickLook`).
+    var quickLookHost: QuickLookHost?
     /// A pending focus move for the view; cleared by `focusRequestHandled()`.
     public internal(set) var focusRequest: FocusRequest?
     /// Whether the main window's keys reach the list (`ListKeyboardObserver`):

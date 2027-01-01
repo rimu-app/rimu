@@ -68,8 +68,8 @@ extension AppModel {
     /// a file whose quarantine mark fails is removed and not handed on. A
     /// previewed file goes when Quick Look closes or shows another
     /// (`PreviewFiles`), an opened one when the app quits. Only the last
-    /// preview asked for is shown, and none once Quick Look was closed. The
-    /// main window shows Quick Look: without it no preview is written.
+    /// preview asked for is shown, and none once Quick Look or the window it
+    /// was asked for in was closed.
     ///
     /// - Parameters:
     ///   - action: Preview or open.
@@ -92,16 +92,19 @@ extension AppModel {
     @discardableResult
     public func perform(_ action: AttachmentAction, from source: AttachmentSource, index: Int) async -> URL? {
         let isWanted: @MainActor () -> Bool
+        let show: @MainActor (URL) -> Void
         switch action {
         case .preview:
-            guard hasMainWindow else {
+            guard let origin = previewOrigin else {
                 return nil
             }
             let previews: PreviewFiles = previewFiles
-            let request: Int = previews.begin()
+            let request: Int = previews.begin(from: origin)
             isWanted = { previews.isWanted(request) }
+            show = { self.showInQuickLook($0, from: origin) }
         case .open:
             isWanted = { true }
+            show = openFile
         }
         do {
             let file: AttachmentFile = try await fetchAttachment(from: source, index: index)
@@ -129,12 +132,7 @@ extension AppModel {
                 await Background.value { session.discard(url) }
                 return nil
             }
-            switch action {
-            case .preview:
-                showInQuickLook(url)
-            case .open:
-                openFile(url)
-            }
+            show(url)
             return url
         } catch {
             notice = "Could not open the attachment: \(ErrorText.describe(error))"

@@ -32,6 +32,7 @@ struct MessageWindow: View {
         .background(Palette.surface)
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 560, minHeight: 420)
+        .modifier(QuickLookPresenter(model: model, host: .message(tab.id)))
         .navigationTitle(tab.title)
         .overlay(alignment: .bottom) {
             UndoBar(model: model)

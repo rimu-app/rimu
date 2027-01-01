@@ -1,6 +1,4 @@
 import AppKit
-import Quartz
-import QuickLook
 import SwiftUI
 
 /// The main window, laid out as in the Figma "Main window" frame: the
@@ -82,7 +80,7 @@ public struct MainWindow: View {
         .environment(\.showsIconTitles, model.appearance.showsIconTitles && columns.fitsIconTitles)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { windowHeight = $0 }
         .ignoresSafeArea(.container, edges: .top)
-        .quickLookPreview(quickLookBinding)
+        .modifier(QuickLookPresenter(model: model, host: .main))
         .background(Palette.window)
         .background(WindowReader { window in
             hostWindow = window
@@ -144,7 +142,6 @@ public struct MainWindow: View {
         .onAppear { model.mainWindowOpened() }
         .onDisappear {
             model.leaveQuestions(of: model.mainWindow)
-            closeQuickLook()
         }
         .modifier(KeyCommands(
             perform: { command in model.start(command) },
@@ -234,26 +231,6 @@ public struct MainWindow: View {
             } else {
                 ReadingPaneView(model: model, reader: model.reader)
             }
-        }
-    }
-
-    /// The attachment Quick Look shows; closing the panel clears it. The
-    /// panel also writes back the file it was given, which changes nothing.
-    private var quickLookBinding: Binding<URL?> {
-        Binding(
-            get: { model.quickLookURL },
-            set: { file in
-                if file == nil {
-                    model.closeQuickLook()
-                }
-            })
-    }
-
-    /// Close Quick Look with the window, which it would otherwise outlive.
-    private func closeQuickLook() {
-        model.closeQuickLook()
-        if QLPreviewPanel.sharedPreviewPanelExists() {
-            QLPreviewPanel.shared().close()
         }
     }
 

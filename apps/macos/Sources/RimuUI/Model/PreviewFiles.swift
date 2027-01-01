@@ -19,6 +19,8 @@ final class PreviewFiles {
     private let mayBeHandedOn: @MainActor (Date) -> Bool
     /// The last preview asked for; closing Quick Look counts as one, for nothing.
     private var request: Int = 0
+    /// The window that one was asked for in.
+    private var origin: QuickLookHost?
     /// The removals still to come; tests await them.
     private(set) var removals: [URL: Task<Void, Never>] = [:]
 
@@ -39,11 +41,22 @@ final class PreviewFiles {
 
     /// Begin a preview, or close Quick Look: what was asked for before is no longer wanted.
     ///
+    /// - Parameter origin: The window the preview was asked for in; `nil` to close Quick Look.
     /// - Returns: The request, for `isWanted(_:)`.
     @discardableResult
-    func begin() -> Int {
+    func begin(from origin: QuickLookHost? = nil) -> Int {
         request += 1
+        self.origin = origin
         return request
+    }
+
+    /// A window closed: a preview asked for in it is no longer wanted.
+    ///
+    /// - Parameter host: The window.
+    func cancel(from host: QuickLookHost) {
+        if origin == host {
+            begin()
+        }
     }
 
     /// Whether a preview is still the one to show once its file is written.
