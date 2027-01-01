@@ -4,8 +4,8 @@ import SwiftUI
 extension View {
     /// Keep this view in sight in the scroll view around it, if there is one:
     /// once it becomes the one that counts, when what it stands for changes,
-    /// and when the scroll view gets another height. The user can scroll it
-    /// away in between.
+    /// and when the scroll view gets another height. Once the user scrolls,
+    /// the rows stay there until one of the first two happens again.
     ///
     /// - Parameters:
     ///   - isCurrent: Whether it is the one to keep in sight.
@@ -51,10 +51,14 @@ final class ScrollIntoViewView: NSView {
     var reason: AnyHashable? {
         didSet {
             if reason != oldValue {
+                hasUserScrolled = false
                 scrollSoon()
             }
         }
     }
+
+    /// Whether the user scrolled since the last new reason: the rows then stay where they are.
+    private var hasUserScrolled: Bool = false
 
     /// Never take clicks.
     ///
@@ -64,14 +68,20 @@ final class ScrollIntoViewView: NSView {
         nil
     }
 
-    /// Watch the height of the scroll view around it.
+    /// Watch the height of the scroll view around it, and the user scrolling it.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self)
-        if window != nil, let clip = enclosingScrollView?.contentView {
+        if window != nil, let scroll = enclosingScrollView {
+            let clip: NSClipView = scroll.contentView
             clip.postsFrameChangedNotifications = true
             NotificationCenter.default.addObserver(
                 self, selector: #selector(roomChanged(_:)), name: NSView.frameDidChangeNotification, object: clip)
+            // Both come only when the user scrolls. The first comes at once,
+            // before SwiftUI moves the rows, but not from every mouse.
+            for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(userScrolled(_:)), name: name, object: scroll)
+            }
         }
         scrollSoon()
     }
@@ -83,13 +93,21 @@ final class ScrollIntoViewView: NSView {
         scrollSoon()
     }
 
-    /// Scroll on the next turn, when the change that is the reason is laid out.
+    /// The user scrolled the scroll view.
+    ///
+    /// - Parameter notification: The notification.
+    @objc private func userScrolled(_ notification: Notification) {
+        hasUserScrolled = true
+    }
+
+    /// Scroll on the next turn, when the change that is the reason is laid
+    /// out, unless the user has scrolled by then.
     private func scrollSoon() {
-        guard reason != nil else {
+        guard reason != nil, !hasUserScrolled else {
             return
         }
         DispatchQueue.main.async { [weak self] in
-            guard let self, reason != nil, enclosingScrollView != nil else {
+            guard let self, reason != nil, !hasUserScrolled, enclosingScrollView != nil else {
                 return
             }
             scrollToVisible(bounds.insetBy(dx: 0, dy: -margin))

@@ -84,6 +84,28 @@ final class ComposeSmallWindowTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
     }
 
+    /// Wait until the rows know which line is being typed in and had time to
+    /// scroll to it. On a busy Mac both can take longer than `settle()`.
+    ///
+    /// - Parameters:
+    ///   - field: The field of the line.
+    ///   - model: The draft.
+    ///   - view: The window's content.
+    ///   - input: The line's place among the inputs.
+    private func waitForLine(_ field: AddressField, of model: ComposeModel, in view: NSView, input: Int) async throws {
+        let reason: AnyHashable = AnyHashable(model.addresses(field))
+        /// Whether the rows follow the line, and all of it shows.
+        func isShown() -> Bool {
+            let line: (view: NSTextField, shown: CGRect) = inputs(in: view)[input]
+            return views(ScrollIntoViewView.self, in: view).contains { $0.view.reason == reason }
+                && abs(line.shown.height - line.view.frame.height) <= 0.5
+        }
+        try await settle()
+        for _ in 0..<40 where !isShown() {
+            try await settle()
+        }
+    }
+
     /// The frame of an element, from the top left of the window's content.
     ///
     /// - Parameters:
@@ -253,16 +275,20 @@ final class ComposeSmallWindowTests: XCTestCase {
 
         for (position, field) in [(1, AddressField.bcc), (0, .to)] {
             window.makeFirstResponder(inputs(in: view)[position].view)
-            try await settle()
+            try await waitForLine(field, of: model, in: view, input: position)
             XCTAssertEqual(inputs(in: view)[position].shown.height, inputs(in: view)[position].view.frame.height, accuracy: 0.5, "\(field)")
         }
 
-        scroll.contentView.scroll(to: .zero)
+        // The rows follow an event a little later, and on a busy Mac one can get lost.
+        for _ in 0..<40 where scroll.contentView.bounds.minY > 0.5 {
+            try scroll.scrollToTopAsUser()
+            try await settle()
+        }
         try await settle()
         XCTAssertEqual(scroll.contentView.bounds.minY, 0, accuracy: 0.5, "it stays where the user scrolled")
         for address in Self.ten {
             model.typeAddress("y\(address), ", in: .to)
-            try await settle()
+            try await waitForLine(.to, of: model, in: view, input: 0)
             let input: (view: NSTextField, shown: CGRect) = inputs(in: view)[0]
             XCTAssertEqual(input.shown.height, input.view.frame.height, accuracy: 0.5, address)
         }
