@@ -145,8 +145,9 @@ another folder.
 `store/` has the messages as compressed files and a database about them.
 `index/` and `vectors/` serve search and can be rebuilt. `backups/` holds a
 daily copy of what exists only on your Mac, such as rules and drafts
-([more](apps/macos/README.md#backup-and-recovery)). Mail is not in a backup,
-since it is on the server.
+([more](apps/macos/README.md#backup-and-recovery)). Downloaded mail is not in a
+backup, since it is on the server. A backup is not encrypted: drafts and unsent
+mail in it are readable, with what they have from encrypted mail.
 
 Passwords and private keys are in the login Keychain. There are two exceptions
 for development, which keep them in `dev-secrets` in the data folder: OpenPGP
