@@ -11,9 +11,7 @@ public protocol PendingSearchOptOut: AnyObject {
     var isNoted: Bool { get }
 
     /// Make the note.
-    ///
-    /// - Throws: When it cannot be written.
-    func note() throws
+    func note()
 
     /// Take the note back: the core has the choice, or the search was turned on.
     ///
@@ -31,7 +29,7 @@ public final class MemoryPendingSearchOptOut: PendingSearchOptOut {
     public init() {}
 
     /// See `PendingSearchOptOut.note()`.
-    public func note() throws {
+    public func note() {
         isNoted = true
     }
 
@@ -41,8 +39,9 @@ public final class MemoryPendingSearchOptOut: PendingSearchOptOut {
     }
 }
 
-/// Keeps the note as a small file in the data directory. It is not in the
-/// database: that can be busy, or refuse the write, when the choice is made.
+/// Keeps the note as a small file in the data directory, or in the
+/// preferences while that cannot be written. It is not in the database: that
+/// can be busy, or refuse the write, when the choice is made.
 @MainActor
 public final class FilePendingSearchOptOut: PendingSearchOptOut {
     /// The file's name in the data directory.
@@ -52,28 +51,46 @@ public final class FilePendingSearchOptOut: PendingSearchOptOut {
 
     /// The file.
     private let url: URL
+    /// Has the note when the file cannot be written.
+    private let preferences: PreferenceStore
+    /// The preference of this data directory; another one has another.
+    private let key: String
 
-    /// Create one for a data directory (the file is there only while a choice waits).
+    /// Create one for a data directory (the note is there only while a choice waits).
     ///
-    /// - Parameter directory: The data directory.
-    public init(directory: URL) {
+    /// - Parameters:
+    ///   - directory: The data directory.
+    ///   - preferences: The preferences, which are not in it.
+    public init(directory: URL, preferences: PreferenceStore) {
         url = directory.appendingPathComponent(Self.fileName, isDirectory: false)
+        self.preferences = preferences
+        key = "search.optOut." + directory.resolvingSymlinksInPath().path
+    }
+
+    /// Whether the file has the note.
+    private var isInFile: Bool {
+        (try? Data(contentsOf: url)) == Self.text
     }
 
     /// See `PendingSearchOptOut.isNoted`.
     public var isNoted: Bool {
-        (try? Data(contentsOf: url)) == Self.text
+        isInFile || preferences.object(forKey: key) as? Bool == true
     }
 
     /// See `PendingSearchOptOut.note()`. A file that is there is written in
     /// place, which works also when the folder takes no new one.
-    public func note() throws {
-        try Self.text.write(to: url)
+    public func note() {
+        do {
+            try Self.text.write(to: url)
+        } catch {
+            preferences.set(true, forKey: key)
+        }
     }
 
     /// See `PendingSearchOptOut.clear()`. A file that cannot be removed is emptied.
     public func clear() throws {
-        guard isNoted else {
+        preferences.set(nil, forKey: key)
+        guard isInFile else {
             return
         }
         do {

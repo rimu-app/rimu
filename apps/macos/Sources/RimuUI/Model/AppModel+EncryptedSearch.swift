@@ -23,8 +23,7 @@ extension AppModel {
                 notice = "Could not change the setting: \(ErrorText.describe(error))"
             }
         } else {
-            // Without the note the core is given the choice all the same.
-            try? pendingSearchOptOut.note()
+            pendingSearchOptOut.note()
         }
         encryption.searchesEncryptedMail = on
         encryption.wasSearchTurnedOff = encryption.wasSearchTurnedOff || !on

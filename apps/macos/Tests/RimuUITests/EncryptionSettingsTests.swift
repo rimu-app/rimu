@@ -11,9 +11,12 @@ import XCTest
 final class EncryptionSettingsTests: XCTestCase {
     /// A temporary data directory, removed after each test.
     private var directory: URL!
+    /// The preferences, which every run of the app in a test shares.
+    private var preferences: MemoryPreferences!
 
-    /// Create the temporary directory.
+    /// Create the temporary directory and the preferences.
     override func setUp() async throws {
+        preferences = MemoryPreferences()
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("rimu-enc-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -40,9 +43,9 @@ final class EncryptionSettingsTests: XCTestCase {
             searchDebounce: .zero,
             undo: UndoModel(window: .seconds(60)),
             environment: AppEnvironment(
-                preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
+                preferences: preferences, dock: NoDockBadge(), notifications: NoNotifications(),
                 isAppActive: { false }, activateApp: {}, openSettings: { openedSettings.update { $0 += 1 } }),
-            pendingSearchOptOut: FilePendingSearchOptOut(directory: directory),
+            pendingSearchOptOut: optOut,
             pgpKeys: store
         )
         await model.prepareEncryption()
@@ -78,13 +81,18 @@ final class EncryptionSettingsTests: XCTestCase {
         let folder: URL = folder ?? directory
         return AppModel(
             service: service, secrets: SecretStore(dataDirectory: folder, keychain: { _, _ in nil }),
-            environment: model.environment, pendingSearchOptOut: FilePendingSearchOptOut(directory: folder),
+            environment: model.environment, pendingSearchOptOut: FilePendingSearchOptOut(directory: folder, preferences: preferences),
             pgpKeys: PgpKeyStore.files(dataDirectory: folder))
     }
 
-    /// Whether an opt-out waits in the data directory.
+    /// The note of the data directory.
+    private var optOut: FilePendingSearchOptOut {
+        FilePendingSearchOptOut(directory: directory, preferences: preferences)
+    }
+
+    /// Whether an opt-out waits for the data directory.
     private var isOptOutNoted: Bool {
-        FilePendingSearchOptOut(directory: directory).isNoted
+        optOut.isNoted
     }
 
     /// Have a fake start with the search on or off.
@@ -386,7 +394,7 @@ final class EncryptionSettingsTests: XCTestCase {
         try start(service, searching: true)
         let hold: HeldCall = HeldCall()
         service.encryptionStore.beforeSearchChoice { _ in hold.wait() }
-        try FilePendingSearchOptOut(directory: directory).note()
+        optOut.note()
         let restarted: AppModel = restart(over: service, after: model)
         let isReady: LockedBox<Bool> = LockedBox(false)
         let launch: Task<Void, Never> = Task {
@@ -499,13 +507,45 @@ final class EncryptionSettingsTests: XCTestCase {
         }
 
         let (service, _, model) = await makeApp()
-        try FilePendingSearchOptOut(directory: directory).note()
+        optOut.note()
         try manager.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
         try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
         model.setSearchEncryptedMail(true)
         await model.encryption.searchChoiceWriter?.value
         XCTAssertTrue(try service.storedSearchEncryptedMail())
         XCTAssertNotNil(model.notice, "the next launch turns it off again")
+    }
+
+    /// A quit before the core has the choice, while the data directory takes
+    /// no new file: the next launch has it all the same, and for that
+    /// directory only.
+    func testAnOptOutSurvivesAQuitWithALockedFolder() async throws {
+        let manager: FileManager = FileManager.default
+        let other: URL = directory.appendingPathComponent("other")
+        try manager.createDirectory(at: other, withIntermediateDirectories: true)
+        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        let (service, _, model) = await makeApp()
+        try start(service, searching: true)
+        let hold: HeldCall = HeldCall()
+        service.encryptionStore.beforeSearchChoice { _ in hold.wait() }
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        model.setSearchEncryptedMail(false)
+        await waitUntil { hold.isWaiting }
+        let quit: QuitPreparation = await model.prepareForQuit(timeout: .milliseconds(100))
+        XCTAssertEqual(quit, .saved)
+        XCTAssertTrue(try service.storedSearchEncryptedMail())
+
+        for (folder, isOn) in [(other, true), (directory, false)] {
+            let next: FakeMailService = FakeMailService()
+            try start(next, searching: true)
+            let restarted: AppModel = restart(over: next, after: model, in: folder)
+            await restarted.prepareEncryption()
+            await restarted.encryption.searchChoiceWriter?.value
+            XCTAssertEqual(try next.storedSearchEncryptedMail(), isOn)
+        }
+        XCTAssertFalse(isOptOutNoted)
+        hold.release()
+        await model.encryption.searchChoiceWriter?.value
     }
 
     /// A choice that fails does not touch a later one; when the last one
@@ -517,7 +557,7 @@ final class EncryptionSettingsTests: XCTestCase {
             ([true], 0, false), ([false], 0, false),
         ] {
             let name: String = "\(clicks), \(failing) fails"
-            try FilePendingSearchOptOut(directory: directory).clear()
+            try optOut.clear()
             let (service, _, model) = await makeApp()
             let hold: HeldCall = HeldCall()
             let count: LockedBox<Int> = LockedBox(0)

@@ -654,7 +654,8 @@ stay in the Keychain or on a smart card, which does the decryption step itself.
 what it quotes of encrypted mail, even when it will be sent encrypted. When the
 search is turned off again, lists and searches hide the text at once, before the
 slower cleaning of the indexes has finished. Until the database has that choice,
-the file `search-opt-out` in the data folder notes it. The next launch then turns
+the file `search-opt-out` in the data folder notes it, or the preferences while
+the folder takes no new file. The next launch then turns
 the search off before it shows mail. So it survives a quit, and is tried again
 at each launch if the database could not store it. Turning the search on is not
 noted, so an old note can only ever turn it off.

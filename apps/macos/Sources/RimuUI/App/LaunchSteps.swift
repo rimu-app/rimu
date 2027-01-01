@@ -71,13 +71,14 @@ extension LaunchSteps {
     ///   - directory: Its data directory.
     /// - Returns: The model.
     private static func makeLiveModel(service: MailService, directory: DataDirectory) -> AppModel {
+        let environment: AppEnvironment = .live()
         let model: AppModel = AppModel(
             service: service,
             secrets: SecretStore.system(dataDirectory: directory.url),
-            environment: .live(),
+            environment: environment,
             activityStorage: FileActivityLogStorage(directory: directory.url),
             storageStatsMemory: FileStorageStatsMemory(directory: directory.url),
-            pendingSearchOptOut: FilePendingSearchOptOut(directory: directory.url),
+            pendingSearchOptOut: FilePendingSearchOptOut(directory: directory.url, preferences: environment.preferences),
             themesFolder: ThemeLibrary.folder(in: directory),
             pgpKeys: PgpKeyStore.live(dataDirectory: directory.url, environment: ProcessInfo.processInfo.environment)
         )
