@@ -259,8 +259,9 @@ public final class AppModel {
     @ObservationIgnored var draftsRefreshes: Int = 0
     /// Which of those requests gave the list shown.
     @ObservationIgnored var draftsShown: Int = 0
-    /// The attachment file Quick Look shows; `nil` when the panel is closed.
-    public var quickLookURL: URL?
+    /// The attachment file Quick Look shows; `nil` when the panel is closed
+    /// (`showInQuickLook(_:)`, `closeQuickLook()`).
+    public internal(set) var quickLookURL: URL?
     /// A pending focus move for the view; cleared by `focusRequestHandled()`.
     public internal(set) var focusRequest: FocusRequest?
     /// Whether the main window's keys reach the list (`ListKeyboardObserver`):
@@ -323,6 +324,8 @@ public final class AppModel {
     @ObservationIgnored public internal(set) var pendingProgressRefresh: Task<Void, Never>?
     /// Where attachments are written for Quick Look and Open.
     @ObservationIgnored let attachmentSession: AttachmentSession
+    /// Removes the files written for Quick Look once it is done with them (replaced in tests).
+    @ObservationIgnored var previewFiles: PreviewFiles
     /// Opens a file with its default app (injected for tests).
     @ObservationIgnored let openFile: @MainActor (URL) -> Void
     /// Opens a web page in the browser (injected for tests).
@@ -433,6 +436,7 @@ public final class AppModel {
         self.suggestionDebounce = suggestionDebounce
         self.autosaveDelay = autosaveDelay
         self.attachmentSession = attachmentSession
+        previewFiles = PreviewFiles(session: attachmentSession)
         self.openFile = openFile
         self.openURL = openURL
         self.service = service

@@ -653,6 +653,12 @@ what it quotes of encrypted mail, even when it will be sent encrypted. When the
 search is turned off again, lists and searches hide the text at once, before the
 slower cleaning of the indexes has finished.
 
+Previewing or opening an attachment writes a readable temporary copy. A copy for
+Quick Look goes when Quick Look closes or shows another file, and one that is
+opened in an app when Rimu quits. Quick Look can itself open its file in an app
+and does not say so. So when another app is in front after Quick Look closed,
+that copy stays until Rimu quits too (`PreviewFiles.swift`).
+
 **Remote content** never loads by an "always" rule in encrypted mail. In S/MIME
 mail without an integrity check it never loads at all, because an attacker could
 change such a message to send its own text out (EFAIL). OpenPGP data without an

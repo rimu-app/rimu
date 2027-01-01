@@ -65,13 +65,17 @@ extension AppModel {
     /// Preview or open an attachment: write it to the session directory, then
     /// show it in Quick Look or hand it to its default app. Risky types are
     /// refused, judged both by the message's name and by the file as written;
-    /// a file whose quarantine mark fails is removed and not handed on.
+    /// a file whose quarantine mark fails is removed and not handed on. A
+    /// previewed file goes when Quick Look closes or shows another
+    /// (`PreviewFiles`), an opened one when the app quits. Only the last
+    /// preview asked for is shown, and none once Quick Look was closed.
     ///
     /// - Parameters:
     ///   - action: Preview or open.
     ///   - messageID: The message.
     ///   - index: The attachment's position.
-    /// - Returns: The written file, or `nil` when refused or failed (with a notice).
+    /// - Returns: The written file, or `nil` when refused or failed (with a
+    ///   notice), or when a preview was no longer wanted.
     @discardableResult
     public func perform(_ action: AttachmentAction, messageID: UInt64, index: Int) async -> URL? {
         await perform(action, from: .message(messageID), index: index)
@@ -83,9 +87,18 @@ extension AppModel {
     ///   - action: Preview or open.
     ///   - source: Where it comes from.
     ///   - index: The attachment's position.
-    /// - Returns: The written file, or `nil` when refused or failed.
+    /// - Returns: The written file, or `nil` when refused, failed or no longer wanted.
     @discardableResult
     public func perform(_ action: AttachmentAction, from source: AttachmentSource, index: Int) async -> URL? {
+        let isWanted: @MainActor () -> Bool
+        switch action {
+        case .preview:
+            let previews: PreviewFiles = previewFiles
+            let request: Int = previews.begin()
+            isWanted = { previews.isWanted(request) }
+        case .open:
+            isWanted = { true }
+        }
         do {
             let file: AttachmentFile = try await fetchAttachment(from: source, index: index)
             guard !RiskyFileTypes.isRisky(filename: file.filename, mime: file.mime) else {
@@ -108,9 +121,13 @@ extension AppModel {
                 notice = RiskyFileTypes.explanation
                 return nil
             }
+            guard isWanted() else {
+                await Background.value { session.discard(url) }
+                return nil
+            }
             switch action {
             case .preview:
-                quickLookURL = url
+                showInQuickLook(url)
             case .open:
                 openFile(url)
             }

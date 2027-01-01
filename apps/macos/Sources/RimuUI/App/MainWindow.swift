@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 import QuickLook
 import SwiftUI
 
@@ -140,7 +141,10 @@ public struct MainWindow: View {
                 EmptyView()
             }
         }
-        .onDisappear { model.leaveQuestions(of: model.mainWindow) }
+        .onDisappear {
+            model.leaveQuestions(of: model.mainWindow)
+            closeQuickLook()
+        }
         .modifier(KeyCommands(
             perform: { command in model.start(command) },
             leaveSearch: { model.startOnSearchResults() },
@@ -232,9 +236,24 @@ public struct MainWindow: View {
         }
     }
 
-    /// The attachment Quick Look shows; closing the panel clears it.
+    /// The attachment Quick Look shows; closing the panel clears it. The
+    /// panel also writes back the file it was given, which changes nothing.
     private var quickLookBinding: Binding<URL?> {
-        Binding(get: { model.quickLookURL }, set: { model.quickLookURL = $0 })
+        Binding(
+            get: { model.quickLookURL },
+            set: { file in
+                if file == nil {
+                    model.closeQuickLook()
+                }
+            })
+    }
+
+    /// Close Quick Look with the window, which it would otherwise outlive.
+    private func closeQuickLook() {
+        model.closeQuickLook()
+        if QLPreviewPanel.sharedPreviewPanelExists() {
+            QLPreviewPanel.shared().close()
+        }
     }
 
     /// The sidebar over the list and pane of a small window, with the shadow

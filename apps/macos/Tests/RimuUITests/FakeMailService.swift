@@ -288,6 +288,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var templateFileHook: (@Sendable () -> Void)?
     /// Runs in `renderMessage` with the message, outside the lock.
     var renderHook: (@Sendable (UInt64) -> Void)?
+    /// Runs at the start of `attachment`, outside the lock, so that a test can hold one back.
+    var attachmentHook: (@Sendable () -> Void)?
     /// How long `drafts` blocks.
     var draftsDelay: TimeInterval = 0
     /// The one draft `cancelledLookupError` is thrown for; `nil` for every draft.
@@ -2366,7 +2368,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The file at that position, or `nil`.
     func attachment(messageId: UInt64, index: UInt32) throws -> AttachmentFile? {
-        record("attachment") {
+        locked { attachmentHook }?()
+        return record("attachment") {
             let files: [AttachmentFile] = attachmentFiles[messageId] ?? []
             return files.indices.contains(Int(index)) ? files[Int(index)] : nil
         }
