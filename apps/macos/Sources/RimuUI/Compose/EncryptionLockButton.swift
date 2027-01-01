@@ -15,10 +15,8 @@ struct EncryptionLockButton: View {
     let model: ComposeModel
     /// The icon's edge, before text scaling.
     let size: CGFloat
-    /// Where the popover hangs from the lock.
-    let popoverAlignment: Alignment
-    /// How far the popover is moved from there.
-    let popoverOffset: CGSize
+    /// The edge of the lock that the popover's same edge goes by.
+    let popoverEdge: HorizontalEdge
     /// Opens or closes the lock.
     let onToggle: () -> Void
 
@@ -29,6 +27,8 @@ struct EncryptionLockButton: View {
     /// Opens or closes the popover after a moment.
     @State private var hover: Task<Void, Never>?
 
+    /// How far the popover reaches past the lock's edge.
+    static let popoverOutset: CGFloat = 12
     /// How long the pointer rests on the lock before the popover shows.
     static let delay: Duration = .milliseconds(500)
     /// How long the popover stays once the pointer left, so it can be reached.
@@ -48,18 +48,32 @@ struct EncryptionLockButton: View {
                     isOver = inside
                     pointerMoved(inside: inside)
                 }
-                .overlay(alignment: popoverAlignment) {
-                    if showsKeys, lock != .open, let check = model.encryption.check, !model.encryptedRecipients.isEmpty {
-                        EncryptionKeysPopover(
-                            kind: check.kind, people: model.encryptedRecipients, name: { model.recipientName(of: $0) }
-                        )
-                        .fixedSize()
-                        .onHover { pointerMoved(inside: $0) }
-                        .offset(popoverOffset)
+                .anchorPreference(key: EncryptionKeysCardKey.self, value: .bounds) { [card = keysCard(lock)] bounds in
+                    card.map { card in
+                        EncryptionKeysCard(
+                            lock: bounds,
+                            hanging: EncryptionKeysHanging(
+                                edge: popoverEdge, outset: Self.popoverOutset, iconHeight: Metrics.scaled(size)),
+                            content: card)
                     }
                 }
                 .onDisappear { hover?.cancel() }
         }
+    }
+
+    /// The popover for the window to draw (`drawsEncryptionKeys`).
+    ///
+    /// - Parameter lock: The lock.
+    /// - Returns: The popover; `nil` while it is closed or there is nobody to list.
+    private func keysCard(_ lock: EncryptionLock) -> AnyView? {
+        guard showsKeys, lock != .open, let check = model.encryption.check, !model.encryptedRecipients.isEmpty else {
+            return nil
+        }
+        return AnyView(
+            EncryptionKeysPopover(
+                kind: check.kind, people: model.encryptedRecipients, name: { model.recipientName(of: $0) }
+            )
+            .onHover { pointerMoved(inside: $0) })
     }
 
     /// The icon on its ground. The hover ground is drawn around the icon

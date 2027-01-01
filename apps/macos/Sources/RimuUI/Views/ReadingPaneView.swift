@@ -285,6 +285,8 @@ struct ReadingPaneView: View {
                         sidePadding: sidePadding)
                 }
             }
+            // Outside the scroll view, which would cut off the quick reply's list of keys.
+            .drawsEncryptionKeys()
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
                 viewportHeight = height
                 focusTracker.viewportHeight = height

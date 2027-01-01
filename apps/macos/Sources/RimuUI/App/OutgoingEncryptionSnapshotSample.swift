@@ -20,8 +20,8 @@ import RimuCore
 /// `RIMU_SNAPSHOT_OUTBOX=unencrypted` (see `OutboxSnapshotSample`).
 @MainActor
 enum OutgoingEncryptionSnapshotSample {
-    /// Whether the lock's popover is open without the pointer.
-    static private(set) var showsKeys: Bool = false
+    /// Whether the lock's popover is open without the pointer; tests set it too.
+    static var showsKeys: Bool = false
 
     /// The frames' people: Anna and Olga have keys, Tomás has none.
     private static let anna: String = "Anna Petrova <anna@petrova.studio>, "

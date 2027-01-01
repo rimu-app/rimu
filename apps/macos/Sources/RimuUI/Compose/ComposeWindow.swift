@@ -60,15 +60,22 @@ struct ComposeWindow: View {
                     model: model, focus: $focus, textFocusToken: zenTextFocusToken, preset: preset, usesVimMode: usesVimMode,
                     darkensLightEmails: darkensLightEmails, onFileDragChange: { isFileDragOver = $0 })
             } else {
+                // The text gives way to the fields, down to one line of it.
                 ComposeFields(model: model, focus: $focus)
+                    .layoutPriority(1)
                     .zIndex(1)
                 ComposeFormattingBar(model: model)
                 editorSplit
-                if !model.draft.listedAttachments.isEmpty {
-                    ComposeAttachmentsRow(model: model)
+                    .frame(minHeight: ComposePane<EmptyView>.leastHeight)
+                Group {
+                    if !model.draft.listedAttachments.isEmpty {
+                        ComposeAttachmentsRow(model: model)
+                    }
+                    Rectangle().fill(Palette.borderSubtle).frame(height: 1)
+                    ComposeBottomBar(model: model, preset: preset, usesVimMode: usesVimMode)
                 }
-                Rectangle().fill(Palette.borderSubtle).frame(height: 1)
-                ComposeBottomBar(model: model, preset: preset, usesVimMode: usesVimMode)
+                // Covers what of an original does not fit into a low text area.
+                .background(Palette.surface)
             }
         }
         .background(Palette.surface)
@@ -88,6 +95,7 @@ struct ComposeWindow: View {
                 .ignoresSafeArea(.container, edges: .top)
             }
         }
+        .drawsEncryptionKeys()
         .modifier(ComposeTemplatesMenuHost(model: model))
         // Render the quoted original for its card, and for its line in Zen, again whenever it changes.
         .task(id: model.draft.quoted?.html) {
@@ -351,6 +359,9 @@ struct ComposeWindow: View {
 /// A compose pane: padding 20 top and 24 at the sides (and `bottomPadding`
 /// below), a Section-style uppercase header, then the content's views, 12 apart.
 struct ComposePane<Content: View>: View {
+    /// The height with one line of text: the padding, the header, the gap and the line.
+    static var leastHeight: CGFloat { 20 + Metrics.scaled(14) + 12 + Typography.messageEditorLineHeight }
+
     /// The header ("MARKDOWN", "PREVIEW").
     let title: String
     /// The pane background.

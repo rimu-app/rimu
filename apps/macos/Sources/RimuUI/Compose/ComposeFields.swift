@@ -5,25 +5,36 @@ import SwiftUI
 /// bottom with a bottom hairline, a 56 pt tertiary label and 10 pt gap.
 /// From (account icon, "Name <address>", chevron), To (recipient chips and
 /// the text being typed, with Cc and Bcc toggles at right), optional Cc and
-/// Bcc rows, Subject.
+/// Bcc rows, Subject. In a window too low for them all, the rows of addresses
+/// scroll between From and Subject (`FittingScrollView`): the line being typed
+/// stays in view, and dragged recipients scroll them (`RecipientScroll`).
 struct ComposeFields: View {
     /// The draft.
     let model: ComposeModel
     /// The window's field focus.
     var focus: FocusState<ComposeFieldFocus?>.Binding
 
+    /// The padding at the sides of the rows.
+    private static let sidePadding: CGFloat = 20
+
     /// The rows.
     var body: some View {
         VStack(spacing: 0) {
             fromRow
-                // The lock's popover hangs over the rows below.
-                .zIndex(1)
-            RecipientRow(model: model, field: .to, label: "To", focus: focus)
-            if model.showsRow(.cc) {
-                RecipientRow(model: model, field: .cc, label: "Cc", focus: focus)
-            }
-            if model.showsRow(.bcc) {
-                RecipientRow(model: model, field: .bcc, label: "Bcc", focus: focus)
+                .padding(.horizontal, Self.sidePadding)
+            FittingScrollView {
+                VStack(spacing: 0) {
+                    RecipientRow(model: model, field: .to, label: "To", focus: focus)
+                    if model.showsRow(.cc) {
+                        RecipientRow(model: model, field: .cc, label: "Cc", focus: focus)
+                    }
+                    if model.showsRow(.bcc) {
+                        RecipientRow(model: model, field: .bcc, label: "Bcc", focus: focus)
+                    }
+                }
+                // Inside, so that the scroll bar is beside the rows.
+                .padding(.horizontal, Self.sidePadding)
+                .background(RecipientDragScroll(model: model, isDragging: model.recipientDrag != nil))
             }
             ComposeRow(label: "Subject", verticalPadding: 8) {
                 TextField("", text: subjectBinding)
@@ -33,9 +44,9 @@ struct ComposeFields: View {
                     .focused(focus, equals: .subject)
                     .accessibilityLabel("Subject")
             }
+            .padding(.horizontal, Self.sidePadding)
         }
         .recipientDragging(model, radius: RecipientPill.radius) { RecipientPill(chip: $0, isLifted: true) }
-        .padding(.horizontal, 20)
     }
 
     /// From: the account's icon, "Name <address>" (the sending address with
@@ -43,8 +54,11 @@ struct ComposeFields: View {
     /// With only one address in all there is no chevron and no menu. A
     /// draft that will be signed has the signed mark 10 after them, and one
     /// that can be encrypted the lock 10 after that (`EncryptionLockButton`).
+    /// These always show in full: a sender too long for the row is shortened
+    /// in its middle, and its tooltip and VoiceOver have all of it.
     private var fromRow: some View {
-        ComposeRow(label: "From", verticalPadding: 8) {
+        let sender: String? = model.currentFrom.map(SenderAddresses.fromText)
+        return ComposeRow(label: "From", verticalPadding: 8) {
             HStack(spacing: 10) {
                 Button {
                     if model.fromMenu == nil {
@@ -57,9 +71,11 @@ struct ComposeFields: View {
                         if model.accounts.contains(where: { $0.id == model.draft.accountID }) {
                             AccountIconView(accountID: model.draft.accountID)
                         }
-                        Text(model.currentFrom.map(SenderAddresses.fromText) ?? "Choose an account")
+                        Text(sender ?? "Choose an account")
                             .font(Typography.body)
                             .foregroundStyle(Palette.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                             .frame(height: Metrics.scaled(18))
                         if model.canChooseFrom {
                             IconView(.chevronDown, size: Metrics.scaled(14), color: Palette.textTertiary)
@@ -68,17 +84,18 @@ struct ComposeFields: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
                 .disabled(!model.canChooseFrom)
+                .help(sender ?? "")
                 .accessibilityLabel("From")
+                .accessibilityValue(sender ?? "")
                 .menuOpenerAccessibility(isOpen: model.fromMenu != nil)
                 if model.showsSignedMark {
                     SignedMark(size: 14)
                 }
-                EncryptionLockButton(
-                    model: model, size: 14, popoverAlignment: .topLeading,
-                    popoverOffset: CGSize(width: -12, height: Metrics.scaled(14) + 8)
-                ) { Task { await model.toggleEncryption() } }
+                EncryptionLockButton(model: model, size: 14, popoverEdge: .leading) {
+                    Task { await model.toggleEncryption() }
+                }
             }
         }
     }
@@ -110,7 +127,6 @@ struct ComposeRow<Content: View>: View {
         }
         .padding(.vertical, verticalPadding)
         .frame(minHeight: Metrics.scaled(35))
-        // Behind the content: the lock's popover hangs over the line.
         .background(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
@@ -205,6 +221,7 @@ struct RecipientField: View {
                 RecipientChipView(chip: chip, index: index, field: field, interaction: interaction) {
                     model.removeChip(at: index, in: field)
                 }
+                .scrolledIntoView(while: selectionEnd == index, after: index, margin: 8)
             }
             TextField("", text: typingBinding)
                 .textFieldStyle(.plain)
@@ -223,8 +240,16 @@ struct RecipientField: View {
                         _ = model.acceptSuggestion()
                     }
                 )
+                .scrolledIntoView(
+                    while: focus.wrappedValue == ComposeFieldFocus(field) && !model.hasRecipientSelection,
+                    after: model.addresses(field), margin: 10)
                 .accessibilityLabel(label)
         }
+    }
+
+    /// The recipient at the end of the selection that the arrows move, when it is in this field.
+    private var selectionEnd: Int? {
+        model.currentSelection.flatMap { $0.field == field ? $0.lead : nil }
     }
 
     /// How the recipients act: a field takes the keyboard with the window's

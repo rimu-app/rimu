@@ -227,7 +227,7 @@ struct QuickReplyFromControl: View {
     @State private var frame: CGRect = .zero
 
     /// The box's right padding of the row: the menu's right edge is the box's.
-    static let rowTrailingPadding: CGFloat = 12
+    static let rowTrailingPadding: CGFloat = EncryptionLockButton.popoverOutset
 
     /// The control.
     var body: some View {
@@ -260,16 +260,17 @@ struct QuickReplyFromControl: View {
             }
             .buttonStyle(.plain)
             .disabled(!compose.canChooseFrom)
+            .help(compose.currentFrom?.email ?? "")
             .accessibilityLabel("From")
+            .accessibilityValue(compose.currentFrom?.email ?? "")
             .menuOpenerAccessibility(isOpen: compose.fromMenu != nil)
             if compose.showsSignedMark {
                 SignedMark(size: 16)
             }
             // The popover's right edge is the box's, as the From menu's.
-            EncryptionLockButton(
-                model: compose, size: 16, popoverAlignment: .topTrailing,
-                popoverOffset: CGSize(width: Self.rowTrailingPadding, height: Metrics.scaled(16) + 8)
-            ) { Task { await quick.toggleEncryption() } }
+            EncryptionLockButton(model: compose, size: 16, popoverEdge: .trailing) {
+                Task { await quick.toggleEncryption() }
+            }
         }
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame = $0 }
         .overlay(alignment: .topTrailing) {

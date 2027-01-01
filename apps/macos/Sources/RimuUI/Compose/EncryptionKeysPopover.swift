@@ -7,6 +7,7 @@ import SwiftUI
 /// row for each person (padding 6/10, 2 apart): the name (Body, filling) with
 /// where the key came from at the right (Caption), and under it the key's
 /// fingerprint or the certificate's issuer and end (Caption, text/tertiary).
+/// Given less height than that the rows scroll under the heading.
 struct EncryptionKeysPopover: View {
     /// How the message is encrypted.
     let kind: EncryptionKind
@@ -17,13 +18,19 @@ struct EncryptionKeysPopover: View {
 
     /// The width.
     static var width: CGFloat { Metrics.scaled(352) }
+    /// The least height that is of use: the heading and one person.
+    nonisolated static var leastHeight: CGFloat { Metrics.scaled(14) + 10 + Metrics.scaled(18) + 2 + Metrics.scaled(14) + 12 + 14 }
 
     /// The card.
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             NotePopoverHeading(title: OutgoingEncryptionText.title(kind))
-            ForEach(people, id: \.address) { person in
-                row(person)
+            FittingScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(people, id: \.address) { person in
+                        row(person)
+                    }
+                }
             }
         }
         .padding(7)

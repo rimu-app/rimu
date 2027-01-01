@@ -156,14 +156,27 @@ extension View {
         }
     }
 
-    /// Report where a part of an address field is, for dropping recipients there.
+    /// Report where a part of an address field is, for dropping recipients
+    /// there: what its scroll view shows of it, as the rest is under other rows.
     ///
     /// - Parameters:
     ///   - zone: The part.
     ///   - model: The draft.
     /// - Returns: The view.
     func recipientZone(_ zone: RecipientZones.Zone, of model: ComposeModel) -> some View {
-        onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { model.recipientZones.set($0, for: zone) }
+        onGeometryChange(for: CGRect.self, of: { $0.shownFrame }) { model.recipientZones.set($0, for: zone) }
             .onDisappear { model.recipientZones.set(nil, for: zone) }
+    }
+}
+
+extension GeometryProxy {
+    /// The view's frame in the window, less what its scroll view does not
+    /// show of it; `.null` when it shows nothing.
+    fileprivate var shownFrame: CGRect {
+        let whole: CGRect = frame(in: .global)
+        guard let shown = bounds(of: .scrollView) else {
+            return whole
+        }
+        return whole.intersection(shown.offsetBy(dx: whole.minX, dy: whole.minY))
     }
 }

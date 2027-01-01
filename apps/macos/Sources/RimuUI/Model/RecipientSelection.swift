@@ -34,7 +34,7 @@ struct RecipientSelection: Equatable, Sendable {
     /// Where a range begins.
     private var anchor: Int
     /// The end of the range that the arrows move.
-    private var lead: Int
+    private(set) var lead: Int
 
     /// Select some recipients.
     ///
