@@ -2,14 +2,14 @@ import Foundation
 import RimuCore
 
 /// The user's own keys for encrypted mail (Settings › Accounts ›
-/// Encryption), the choice to search encrypted mail (Settings › General)
-/// and "Add Key…" in the reader.
+/// Encryption) and "Add Key…" in the reader.
 extension AppModel {
     /// At launch, before any mail is shown: hand each account's stored
     /// OpenPGP key to the core, let it read the Keychain's S/MIME
     /// certificates (the packaged app only) and read what it holds; then,
     /// in the background, bring lists and search in line with the keys.
     func prepareEncryption() async {
+        let revision: Int = encryption.searchChoiceRevision
         let service: MailService = self.service
         let store: PgpKeyStore = self.pgpKeys
         let loaded: EncryptionSnapshot? = try? await Background.run {
@@ -17,7 +17,7 @@ extension AppModel {
             return EncryptionSnapshot.read(from: service, accounts: accounts)
         }
         if let loaded {
-            apply(loaded)
+            apply(loaded, readAt: revision)
         }
         relistEncryptedMailInBackground()
     }
@@ -84,6 +84,7 @@ extension AppModel {
     /// message, and until its store is read the core does not take the
     /// account to have none).
     func rereadCredentials() async {
+        let revision: Int = encryption.searchChoiceRevision
         let service: MailService = self.service
         let store: PgpKeyStore = self.pgpKeys
         let loaded: EncryptionSnapshot? = try? await Background.run {
@@ -91,7 +92,7 @@ extension AppModel {
             return EncryptionSnapshot.read(from: service, accounts: accounts)
         }
         if let loaded {
-            apply(loaded)
+            apply(loaded, readAt: revision)
         }
     }
 
@@ -109,6 +110,7 @@ extension AppModel {
     /// packaged app reads the Keychain's certificates again first, so one
     /// that was added or replaced since launch shows and signs.
     func reloadEncryption() async {
+        let revision: Int = encryption.searchChoiceRevision
         let service: MailService = self.service
         let accounts: [AccountInfo] = sidebar.accounts
         let readsKeychain: Bool = pgpKeys.readsKeychainCertificates
@@ -119,17 +121,22 @@ extension AppModel {
             return EncryptionSnapshot.read(from: service, accounts: accounts)
         }
         if let loaded {
-            apply(loaded)
+            apply(loaded, readAt: revision)
         }
     }
 
-    /// Publish what the core holds.
+    /// Publish what the core holds. The search choice is left alone when the
+    /// user made one since the reading began, or one is still being written.
     ///
-    /// - Parameter snapshot: The keys, certificates and search choice.
-    private func apply(_ snapshot: EncryptionSnapshot) {
+    /// - Parameters:
+    ///   - snapshot: The keys, certificates and search choice.
+    ///   - revision: `EncryptionModel.searchChoiceRevision` from before they were read.
+    private func apply(_ snapshot: EncryptionSnapshot, readAt revision: Int) {
         encryption.keys = snapshot.keys
         encryption.certificates = snapshot.certificates
-        encryption.searchesEncryptedMail = snapshot.searchesEncryptedMail
+        if encryption.searchChoiceWriter == nil, encryption.searchChoiceRevision == revision {
+            encryption.searchesEncryptedMail = snapshot.searchesEncryptedMail
+        }
         encryption.signing = snapshot.signing
         refreshSigningOfOpenDrafts()
     }
@@ -418,27 +425,6 @@ extension AppModel {
         }
         await reloadEncryption()
         relistEncryptedMailInBackground()
-    }
-
-    /// The "Search encrypted mail" checkbox: store the choice; the core
-    /// lists and indexes encrypted mail by what is inside (on) or forgets
-    /// what was inside (off), in the background.
-    ///
-    /// - Parameter on: The choice.
-    public func setSearchEncryptedMail(_ on: Bool) {
-        encryption.searchesEncryptedMail = on
-        let service: MailService = self.service
-        Task { [weak self] in
-            do {
-                let changed: UInt64 = try await Background.run { try service.setSearchEncryptedMail(on: on) }
-                if changed > 0 {
-                    await self?.refreshAfterChange()
-                }
-            } catch {
-                self?.encryption.searchesEncryptedMail = !on
-                self?.notice = "Could not change the setting: \(ErrorText.describe(error))"
-            }
-        }
     }
 
     /// "Add Key…" on a message that could not be opened: show Settings ›

@@ -92,6 +92,13 @@ public final class EncryptionModel {
     public internal(set) var certificates: [Int64: OwnSmimeCertificate] = [:]
     /// Whether what is inside encrypted mail is listed and searched.
     public internal(set) var searchesEncryptedMail: Bool = false
+    /// The newest choice to search encrypted mail, or not to, that the core was not given yet.
+    @ObservationIgnored var waitingSearchChoice: Bool?
+    /// Gives the core those choices, one after the other, while there are any.
+    @ObservationIgnored var searchChoiceWriter: Task<Void, Never>?
+    /// Counts the choices and the times the writer was done with them: what
+    /// was read from the core before the latest of these says nothing about now.
+    @ObservationIgnored var searchChoiceRevision: Int = 0
     /// How each account that signs its outgoing mail does it, by account
     /// id; an account that is not here signs nothing.
     public internal(set) var signing: [Int64: OutgoingSigning] = [:]

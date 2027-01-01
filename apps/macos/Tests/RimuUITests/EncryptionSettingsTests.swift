@@ -251,6 +251,106 @@ final class EncryptionSettingsTests: XCTestCase {
         XCTAssertTrue(service.encryptionStore.searchChoice())
     }
 
+    /// Choices made in quick succession reach the core one after the other:
+    /// while the first takes long, no later one overtakes it, those in
+    /// between are left out, and the last one holds in the checkbox, in the
+    /// core and after a restart.
+    func testQuickSearchChoicesAreWrittenInOrder() async {
+        for (clicks, written) in [
+            ([true, false], [true, false]), ([false, true], [false, true]), ([true, false, true], [true]),
+            ([false, true, false, true], [false, true]),
+        ] {
+            let (service, store, model) = await makeApp()
+            let hold: HeldCall = HeldCall()
+            let isFirst: LockedBox<Bool> = LockedBox(true)
+            service.encryptionStore.beforeSearchChoice { _ in
+                var waits: Bool = false
+                isFirst.update { (waits, $0) = ($0, false) }
+                if waits { hold.wait() }
+            }
+            model.setSearchEncryptedMail(clicks[0])
+            await waitUntil { hold.isWaiting }
+            for click in clicks.dropFirst() {
+                model.setSearchEncryptedMail(click)
+                XCTAssertEqual(model.encryption.searchesEncryptedMail, click)
+            }
+            // Long enough for a write that does not wait for the first one.
+            try? await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(service.encryptionStore.searchChoices, [], "\(clicks)")
+            hold.release()
+            await model.encryption.searchChoiceWriter?.value
+
+            XCTAssertEqual(service.encryptionStore.searchChoices, written, "\(clicks)")
+            XCTAssertEqual(service.encryptionStore.searchChoice(), clicks.last, "\(clicks)")
+            XCTAssertEqual(model.encryption.searchesEncryptedMail, clicks.last, "\(clicks)")
+            XCTAssertNil(model.notice)
+
+            let restarted: AppModel = AppModel(
+                service: service, secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }), pgpKeys: store)
+            await restarted.prepareEncryption()
+            XCTAssertEqual(restarted.encryption.searchesEncryptedMail, clicks.last, "\(clicks)")
+        }
+    }
+
+    /// A choice that fails does not touch a later one; when the last one
+    /// fails, the checkbox shows what the core has, which is not always the
+    /// opposite of the choice.
+    func testAFailedSearchChoiceShowsWhatTheCoreHas() async {
+        for (clicks, failing, holds) in [
+            ([true, false], 0, false), ([true, false], 1, true), ([false, true], 0, true), ([false, true], 1, false),
+            ([true], 0, false), ([false], 0, false),
+        ] {
+            let name: String = "\(clicks), \(failing) fails"
+            let (service, _, model) = await makeApp()
+            let hold: HeldCall = HeldCall()
+            let count: LockedBox<Int> = LockedBox(0)
+            service.encryptionStore.beforeSearchChoice { _ in
+                var index: Int = 0
+                count.update { (index, $0) = ($0, $0 + 1) }
+                if index == 0 { hold.wait() }
+                if index == failing { throw RimuError.Storage(message: "disk") }
+            }
+            model.setSearchEncryptedMail(clicks[0])
+            await waitUntil { hold.isWaiting }
+            clicks.dropFirst().forEach(model.setSearchEncryptedMail)
+            hold.release()
+            await model.encryption.searchChoiceWriter?.value
+
+            XCTAssertEqual(service.encryptionStore.searchChoices, clicks, name)
+            XCTAssertEqual(service.encryptionStore.searchChoice(), holds, name)
+            XCTAssertEqual(model.encryption.searchesEncryptedMail, holds, name)
+            XCTAssertEqual(model.notice != nil, failing == clicks.count - 1, name)
+        }
+    }
+
+    /// Reading the keys again does not put the checkbox back: neither while a
+    /// choice is being written, nor with what was read before it was made.
+    func testReadingTheKeysAgainKeepsANewSearchChoice() async {
+        let (service, _, model) = await makeApp()
+        let hold: HeldCall = HeldCall()
+        service.encryptionStore.beforeSearchChoice { _ in hold.wait() }
+        model.setSearchEncryptedMail(true)
+        await waitUntil { hold.isWaiting }
+        await model.reloadEncryption()
+        XCTAssertTrue(model.encryption.searchesEncryptedMail, "still being written")
+        hold.release()
+        await model.encryption.searchChoiceWriter?.value
+
+        let reading: HeldCall = HeldCall()
+        service.encryptionStore.afterReadingSearchChoice { reading.wait() }
+        let reload: Task<Void, Never> = Task { await model.reloadEncryption() }
+        await waitUntil { reading.isWaiting }
+        service.encryptionStore.afterReadingSearchChoice(nil)
+        model.setSearchEncryptedMail(false)
+        await model.encryption.searchChoiceWriter?.value
+        reading.release()
+        await reload.value
+        XCTAssertFalse(model.encryption.searchesEncryptedMail, "read before the choice was made")
+
+        await model.reloadEncryption()
+        XCTAssertEqual(model.encryption.searchesEncryptedMail, service.encryptionStore.searchChoice())
+    }
+
     /// "Add Key…" shows Settings › Accounts on the account of the address.
     func testAddKeyOpensTheAccountsSettings() async {
         let opened: LockedBox<Int> = LockedBox(0)

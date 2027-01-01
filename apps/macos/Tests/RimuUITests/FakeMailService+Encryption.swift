@@ -28,6 +28,12 @@ final class FakeEncryptionStore: @unchecked Sendable {
     private var failure: RimuError?
     /// Called when an encrypted original is asked for, outside the lock.
     private var originalAction: (@Sendable () throws -> Void)?
+    /// Every search choice that was handed over, in the order it took effect or failed.
+    private var choices: [Bool] = []
+    /// Called before a search choice is stored, outside the lock; throws to fail it.
+    private var choiceHook: (@Sendable (Bool) throws -> Void)?
+    /// Called once the search choice was read, outside the lock.
+    private var choiceReadHook: (@Sendable () -> Void)?
     /// Called before a key file is read, outside the lock (a key that takes long).
     private var importHook: (@Sendable () -> Void)?
 
@@ -37,6 +43,23 @@ final class FakeEncryptionStore: @unchecked Sendable {
     func beforeImport(_ hook: @escaping @Sendable () -> Void) {
         lock.withLock { importHook = hook }
     }
+
+    /// Have something called before every search choice that is stored.
+    ///
+    /// - Parameter hook: What is called with the choice; what it throws fails that choice.
+    func beforeSearchChoice(_ hook: @escaping @Sendable (Bool) throws -> Void) {
+        lock.withLock { choiceHook = hook }
+    }
+
+    /// Have something called after every reading of the search choice, before it is returned.
+    ///
+    /// - Parameter hook: What is called; `nil` for nothing.
+    func afterReadingSearchChoice(_ hook: (@Sendable () -> Void)?) {
+        lock.withLock { choiceReadHook = hook }
+    }
+
+    /// Every search choice that was stored or failed, in that order.
+    var searchChoices: [Bool] { lock.withLock { choices } }
 
     /// The secret key the core holds for an account.
     ///
@@ -226,7 +249,9 @@ final class FakeEncryptionStore: @unchecked Sendable {
     ///
     /// - Returns: The choice.
     func searchChoice() -> Bool {
-        lock.withLock { searches }
+        let choice: Bool = lock.withLock { searches }
+        lock.withLock { choiceReadHook }?()
+        return choice
     }
 
     /// See `EncryptionService.setSearchEncryptedMail(on:)`.
@@ -234,7 +259,11 @@ final class FakeEncryptionStore: @unchecked Sendable {
     /// - Parameter on: The choice.
     /// - Returns: `relistChanges`.
     func setSearchChoice(_ on: Bool) throws -> UInt64 {
-        try lock.withLock {
+        let hook: (@Sendable (Bool) throws -> Void)? = lock.withLock { choiceHook }
+        let refusal: Result<Void, Error> = Result { try hook?(on) }
+        return try lock.withLock {
+            choices.append(on)
+            try refusal.get()
             if let failure { throw failure }
             searches = on
             return relistChanges
