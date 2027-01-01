@@ -187,7 +187,8 @@ column fails `snapshot_tests.rs` until someone decides whether it belongs in a
 backup.
 
 A backup holds drafts and unsent mail in plain text, like the database, and is
-readable by its owner only.
+readable by its owner only. That includes encrypted ones, with the text and files
+of an encrypted original in them, also when encrypted mail is not searchable.
 
 **The file** (`.rimubackup`) is one compressed stream with a hash of its
 content. One that is cut short or changed is refused as a whole. A new field
@@ -646,9 +647,11 @@ Rimu opens and [sends](#encrypting-outgoing-mail) OpenPGP and S/MIME mail.
 Each account can have one OpenPGP key, made in Rimu or imported. S/MIME keys
 stay in the Keychain or on a smart card, which does the decryption step itself.
 
-**Nothing decrypted is stored** unless the user turns on "Search encrypted
-mail". When it is turned off again, lists and searches hide the text at once,
-before the slower cleaning of the indexes has finished.
+**Nothing decrypted is stored** of received mail unless the user turns on
+"Search encrypted mail". A draft or a waiting message is stored readable, with
+what it quotes of encrypted mail, even when it will be sent encrypted. When the
+search is turned off again, lists and searches hide the text at once, before the
+slower cleaning of the indexes has finished.
 
 **Remote content** never loads by an "always" rule in encrypted mail. In S/MIME
 mail without an integrity check it never loads at all, because an attacker could
@@ -697,8 +700,9 @@ for and which.
 
 **Drafts** go to the server as they are while the lock is open. With the lock
 closed the copy is encrypted to the user alone, with the subject and Bcc hidden.
-If the user has no key for that now, the draft stays on this Mac. Two copies that
-differ only in the lock are two versions.
+If the user has no key for that now, the draft stays on this Mac, and a readable
+copy from before the lock was closed stays on the server until it can be replaced.
+Two copies that differ only in the lock are two versions.
 
 ## Bridge
 

@@ -158,6 +158,34 @@ fn a_restored_reply_is_sent_as_one() {
     assert!(raw.contains("In-Reply-To: <first@x.example>"), "{raw}");
 }
 
+/// A locked draft comes back whole: its text and the original and files it
+/// has from encrypted mail are in the backup, and it is still to be encrypted.
+#[test]
+fn a_backup_holds_what_a_locked_draft_has_from_encrypted_mail() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (source, _, draft) = core(old.path());
+    assert!(!source.search_encrypted_mail());
+    let mut content = source.store().draft(draft).unwrap();
+    content.encrypt = true;
+    content.may_hold_original = true;
+    content.attachments = vec![rimu_store::DraftAttachment {
+        filename: "terms.txt".into(),
+        mime: "text/plain".into(),
+        data: b"4,200 euros".to_vec(),
+        inline_cid: None,
+        reduce_file_size: false,
+    }];
+    source.store().save_draft(Some(draft), &content, 6).unwrap();
+    let file = old.path().join("mine.rimubackup");
+    source.export_backup(&file).unwrap();
+    let core = Core::open(new.path()).unwrap();
+    core.import_backup(&file, new.path()).unwrap();
+    let restored = core.store().draft(core.store().drafts().unwrap()[0].id).unwrap();
+    assert!(restored.encrypt && restored.may_hold_original);
+    assert_eq!((&restored.markdown, &restored.attachments), (&content.markdown, &content.attachments));
+    assert!(restored.quoted.unwrap().html.contains("Hello"));
+}
+
 /// Importing makes a backup of what was there before, and a message whose
 /// copy is in the mailbox is not held again.
 #[test]

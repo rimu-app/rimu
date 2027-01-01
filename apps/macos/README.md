@@ -109,6 +109,10 @@ can also be added from a file. Rest the pointer on the closed lock to see whose
 keys are used. If somebody has none, the message is not sent until you remove
 them, get their key or open the lock. Encrypted mail cannot have Bcc.
 
+Close the lock before you write something secret. Drafts are copied to the server
+as you write, readable while the lock is open. A copy from before is replaced by
+an encrypted one, but the server may have kept it elsewhere.
+
 The subject is hidden too: others see `[...]`, and so does your own list of sent
 mail unless encrypted mail is searchable.
 
@@ -155,7 +159,9 @@ afterwards: a message whose account or addresses were lost is there, and needs a
 sender before you send it.
 
 You can export a backup in Settings › General and import it on another Mac. The
-file holds no passwords and no downloaded mail, but it is **not encrypted**. See
+file holds no passwords and no downloaded mail, but it is **not encrypted**. Your
+drafts and unsent mail are readable in it, also those with a closed lock and what
+they quote or attach from encrypted mail. See
 [what is in a backup](../../docs/architecture.md#backup-and-recovery).
 
 ## Build and run
