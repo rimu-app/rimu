@@ -19,7 +19,7 @@ use rimu_crypto::{
 };
 use rimu_mime::{
     encrypted_pgp_message, encrypted_smime_message, no_extract, parse_message, protected_entity, signed_multipart,
-    with_header_field, SignatureKind,
+    with_header_field, without_draft_original, SignatureKind,
 };
 use rimu_model::{mailbox_key, Address};
 use rimu_store::{AccountId, OutboxId, OutgoingEncryption};
@@ -256,11 +256,11 @@ impl Core {
     /// [`Core::date_for_sending`]), its envelope sender and the current
     /// time, Unix seconds. A message queued to be encrypted is signed and
     /// encrypted to the sender and to everybody in its envelope, each of
-    /// whom its To or Cc must name. Nothing is stored: the outbox keeps the
-    /// readable message until the server has accepted this one
-    /// (`Store::mark_outgoing_sent_encrypted`), and a later attempt encrypts
-    /// it anew. Returns what became of it; a store failure is an error, and
-    /// the message must not be sent then either.
+    /// whom its To or Cc must name, without what it says about its original.
+    /// Nothing is stored: the outbox keeps the readable message until the
+    /// server has accepted this one (`Store::mark_outgoing_sent_encrypted`),
+    /// and a later attempt encrypts it anew. Returns what became of it; a
+    /// store failure is an error, and the message must not be sent then either.
     pub fn encrypt_for_sending(
         &self,
         id: OutboxId,
@@ -274,6 +274,8 @@ impl Core {
         let Some(item) = self.store().outgoing(id)? else {
             return Ok(EncryptedForSending::Failed(EncryptionFailure::Failed));
         };
+        let raw = without_draft_original(raw);
+        let raw = raw.as_slice();
         let parsed = parse_message(raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let people: Vec<Address> = parsed.to.into_iter().chain(parsed.cc).collect();
         let named: Vec<String> = people.iter().filter_map(|p| p.email.as_deref()).map(mailbox_key).collect();

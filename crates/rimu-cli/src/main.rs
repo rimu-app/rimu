@@ -775,6 +775,7 @@ fn queue_mail(core: &Core, account: Option<&str>, mail: NewMail) -> anyhow::Resu
         quoted: None,
         attachments: mail.attachments,
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     // This tool reads none of the user's certificates or keys, so it

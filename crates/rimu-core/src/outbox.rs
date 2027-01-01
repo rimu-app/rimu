@@ -2,7 +2,7 @@
 
 use rimu_mime::{
     attachment_data, display_body, inline_part, no_extract, parse_message, parse_message_uncapped, AttachmentData,
-    DisplayBody, InlinePart,
+    DisplayBody, DraftOriginal, InlinePart,
 };
 use rimu_model::{Address, ParsedAttachment};
 use rimu_render::{render_html, render_plain_text, ContentPolicy, Layout, Quotes, RemoteContent};
@@ -164,6 +164,7 @@ pub(crate) fn draft_of_outgoing(
         SentSignature::Cut(block) => block,
         SentSignature::None | SentSignature::LeftIn => String::new(),
     });
+    let may_hold_original = item.encrypt.is_some() && DraftOriginal::read(raw).needs_check(quoted.is_some());
     let content = DraftContent {
         account: item.account,
         from: Some(item.mail_from.clone()),
@@ -176,7 +177,7 @@ pub(crate) fn draft_of_outgoing(
         quoted,
         attachments,
         encrypt: item.encrypt.is_some(),
-        may_hold_original: false,
+        may_hold_original,
         adds_signature,
     };
     let answers = parsed.in_reply_to.first().cloned();

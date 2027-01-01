@@ -49,6 +49,7 @@ fn draft(account: AccountId, text: &str) -> Draft {
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     }
 }

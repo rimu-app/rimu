@@ -297,6 +297,7 @@ impl Core {
             quoted: None,
             attachments: Vec::new(),
             encrypt: false,
+            may_hold_original: false,
             adds_signature: None,
         };
         let calendar = OutgoingCalendar { method: REPLY_METHOD.to_string(), ics };

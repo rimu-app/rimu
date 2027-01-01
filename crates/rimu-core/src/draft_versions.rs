@@ -3,6 +3,7 @@
 
 use rimu_mime::{
     attachment_data, display_body, inline_part, no_extract, parse_message, parse_message_uncapped, DisplayBody,
+    DraftOriginal,
 };
 use rimu_model::{same_mailbox, Address};
 use rimu_render::{html_to_markdown, markdown_to_email};
@@ -70,8 +71,9 @@ impl Core {
     /// gives for a readable message. In an encrypted one the original that
     /// Rimu put in it stays apart from the text, so that it goes again when
     /// the lock is opened, as on the Mac where it was written. Where that
-    /// cannot be told, the draft is marked as one that may hold an original
-    /// ([`DraftContent::may_hold_original`]).
+    /// cannot be done, where the draft had the mark when it was saved, or
+    /// where it does not say ([`DraftOriginal`]), it is marked as one that
+    /// may hold an original ([`DraftContent::may_hold_original`]).
     pub(crate) fn adopted_draft(&self, account: AccountId, raw: &[u8]) -> Result<MessageAsDraft> {
         if !is_encrypted(raw) {
             return self.message_as_draft(account, raw);
@@ -82,8 +84,8 @@ impl Core {
             Some(DisplayBody::Html(html)) => split_saved(&html.replace("\r\n", "\n"), &draft.plain),
             Some(DisplayBody::Text(_)) | None => None,
         };
+        draft.content.may_hold_original = DraftOriginal::read(&raw).needs_check(split.is_some());
         let Some((markdown, quoted, signature)) = split else {
-            draft.content.may_hold_original = true;
             return Ok(draft);
         };
         let parsed = parse_message_uncapped(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;

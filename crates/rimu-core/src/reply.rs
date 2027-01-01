@@ -71,6 +71,7 @@ impl Core {
             quoted: Some(carried.quoted),
             attachments,
             encrypt: false,
+            may_hold_original: false,
             adds_signature: None,
         })
     }
@@ -188,6 +189,7 @@ impl Core {
             quoted: Some(original.quoted),
             attachments,
             encrypt: false,
+            may_hold_original: false,
             adds_signature: None,
         })
     }

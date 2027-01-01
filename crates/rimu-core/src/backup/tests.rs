@@ -114,6 +114,7 @@ fn what_was_written_in_an_unknown_account_stays_as_drafts() {
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     first.send(&draft, Duration::from_secs(60)).unwrap();
@@ -205,6 +206,7 @@ fn an_import_leaves_sent_mail_alone() {
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     let queued = source.send(&draft, Duration::from_secs(60)).unwrap();

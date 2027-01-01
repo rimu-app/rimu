@@ -10,6 +10,7 @@ mod calendar;
 mod charset;
 mod compose;
 mod display;
+mod draft_original;
 mod encrypted;
 mod entity_writer;
 mod files;
@@ -39,6 +40,7 @@ pub use display::{
     attachment_data, display_body, inline_part, inline_part_digest, listed_attachment_data, AttachmentData,
     DisplayBody, InlinePart,
 };
+pub use draft_original::{without_draft_original, DraftOriginal};
 pub use encrypted::{encrypted_message, is_encrypted, EncryptedMessage};
 pub use header_list::{header_list, HeaderField};
 pub use ids::{normalize_content_id, synthetic_message_id};

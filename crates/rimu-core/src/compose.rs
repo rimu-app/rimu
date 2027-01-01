@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rimu_mime::{
-    build_draft_message, build_message, envelope_recipients, new_message_id, no_extract, parse_message,
+    build_draft_message, build_message, envelope_recipients, new_message_id, no_extract, parse_message, DraftOriginal,
     OutgoingAttachment, OutgoingCalendar, OutgoingMessage,
 };
 use rimu_model::{Address, DocId, QuotedOriginal};
@@ -57,6 +57,26 @@ pub struct Draft {
     pub adds_signature: Option<bool>,
     /// Whether the message goes encrypted (and signed) or not at all.
     pub encrypt: bool,
+    /// Whether a message to be encrypted may hold parts of an encrypted
+    /// original among what the writer added
+    /// ([`rimu_store::DraftContent::may_hold_original`]).
+    pub may_hold_original: bool,
+}
+
+/// A saved draft's raw message, the draft's revision and, when it is to be
+/// encrypted, where its original is.
+type BuiltDraft = (Vec<u8>, i64, Option<DraftOriginal>);
+
+impl Draft {
+    /// What the message says about the original in it, for when it becomes a
+    /// draft again. Returns `None` for one that is not to be encrypted.
+    fn original(&self) -> Option<DraftOriginal> {
+        self.encrypt.then_some(match (self.may_hold_original, &self.quoted) {
+            (true, _) => DraftOriginal::Mixed,
+            (false, Some(_)) => DraftOriginal::Apart,
+            (false, None) => DraftOriginal::None,
+        })
+    }
 }
 
 /// The sender the user saw when Send was pressed. The account's default
@@ -477,6 +497,7 @@ impl Core {
                 .collect(),
             adds_signature: content.adds_signature,
             encrypt: content.encrypt,
+            may_hold_original: content.may_hold_original,
         }
     }
 
@@ -616,6 +637,11 @@ impl Core {
             return Err(CoreError::NoRecipients);
         }
         let raw = self.with_own_key(draft.account, &sender.email, build_message(&message), unix_now())?;
+        // Taken out again when it is sent (`Core::encrypt_for_sending`).
+        let raw = match draft.original() {
+            Some(original) => original.written_in(&raw),
+            None => raw,
+        };
         let anchor = match (&message.in_reply_to, draft.forward_of) {
             (Some(original), _) => Some(original.clone()),
             (None, Some(source)) => self.store().message_header_id(source)?,
@@ -783,14 +809,14 @@ impl Core {
         account: AccountId,
         message_id: &str,
     ) -> Result<Option<(Vec<u8>, i64)>> {
-        let Some((raw, revision, encrypt)) = self.build_saved_draft(id, account, message_id)? else { return Ok(None) };
-        if !encrypt {
-            return Ok(Some((raw, revision)));
-        }
+        let Some((raw, revision, original)) = self.build_saved_draft(id, account, message_id)? else {
+            return Ok(None);
+        };
+        let Some(original) = original else { return Ok(Some((raw, revision))) };
         let from = parse_message(&raw, &no_extract)
             .and_then(|parsed| parsed.from.into_iter().find_map(|address| address.email))
             .unwrap_or_default();
-        Ok(self.encrypted_draft(account, &from, &raw)?.map(|raw| (raw, revision)))
+        Ok(self.encrypted_draft(account, &from, &original.written_in(&raw))?.map(|raw| (raw, revision)))
     }
 
     /// A saved draft as [`Core::saved_draft_message`] renders it, never
@@ -810,14 +836,9 @@ impl Core {
     /// The message of a saved draft, not encrypted.
     ///
     /// Inputs: as [`Core::saved_draft_message`]. Returns the raw message, the
-    /// draft's revision and whether it is to be encrypted, or `None` when the
-    /// draft is gone or belongs to another account.
-    fn build_saved_draft(
-        &self,
-        id: DraftId,
-        account: AccountId,
-        message_id: &str,
-    ) -> Result<Option<(Vec<u8>, i64, bool)>> {
+    /// draft's revision and, when it is to be encrypted, where its original
+    /// is, or `None` when the draft is gone or belongs to another account.
+    fn build_saved_draft(&self, id: DraftId, account: AccountId, message_id: &str) -> Result<Option<BuiltDraft>> {
         let Some((mut content, revision)) = self.store().draft_to_upload(id, account)? else {
             return Ok(None);
         };
@@ -854,10 +875,11 @@ impl Core {
                 .collect(),
             adds_signature: content.adds_signature,
             encrypt: content.encrypt,
+            may_hold_original: content.may_hold_original,
         };
         let mut message = self.outgoing_message(&draft, message_id.to_string(), unix_now())?;
         self.thread_restored_reply(&mut message, id)?;
-        Ok(Some((build_draft_message(&message), revision, draft.encrypt)))
+        Ok(Some((build_draft_message(&message), revision, draft.original())))
     }
 
     /// Let a reply restored from a backup name the message it answers while

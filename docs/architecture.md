@@ -595,7 +595,9 @@ answer takes the original out again in the same step.
 An encrypted draft opened on another Mac keeps its original apart too. When it
 is not certain which parts of a draft came from an encrypted original, as in one
 that another mail program changed, the draft is marked (`may_hold_original`),
-and the lock opens only after the user was asked to check it.
+and the lock opens only after the user was asked to check it. A field inside the
+encryption (`X-Rimu-Original`) carries this to the server and through the
+Outbox. It is removed when the message is sent.
 
 The core works out who a reply goes to (`reply/recipients.rs`), so every way to
 reply agrees. Before sending, it looks for words such as "attached" when there

@@ -1865,6 +1865,7 @@ impl Rimu {
                 })
                 .collect(),
             encrypt: draft.encrypt,
+            may_hold_original: draft.may_hold_original,
             adds_signature: draft.adds_signature,
         };
         Ok(draft)
@@ -2108,7 +2109,7 @@ fn draft_info(draft: rimu_core::Draft) -> DraftInfo {
         expected_sender: None,
         answers_encrypted: false,
         encrypt: draft.encrypt,
-        may_hold_original: false,
+        may_hold_original: draft.may_hold_original,
     }
 }
 

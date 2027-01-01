@@ -267,8 +267,11 @@ fn an_encrypted_draft_that_may_hold_an_original_is_marked_until_the_lock_is_open
     // As another mail program leaves it: the original is part of the text.
     let quoted = apart.quoted.as_ref().unwrap();
     let mixed = DraftContent { markdown: format!("Thank you.\n\n{}", quoted.text), quoted: None, ..apart.clone() };
+    let mixed = DraftContent { may_hold_original: true, ..mixed };
     let opened = on_another_mac(&here, &mut there, &mixed);
     assert!(opened.encrypt && opened.may_hold_original && opened.quoted.is_none());
+    // One that does not say where its original is is such a draft too.
+    assert!(open_server_draft(&mut there, PGP_HTML).may_hold_original);
     let id = there.core.store().save_draft(None, &opened, 2).unwrap();
     assert!(there.core.store().draft(id).unwrap().may_hold_original);
     // An open lock ends it.
@@ -278,4 +281,31 @@ fn an_encrypted_draft_that_may_hold_an_original_is_marked_until_the_lock_is_open
     let plain = b"From: reader@rimu.example\r\nTo: a@x.io\r\nMessage-ID: <p@x.io>\r\n\r\n> Lunch?\r\n\r\nYes\r\n";
     let opened = open_server_draft(&mut there, plain);
     assert!(!opened.encrypt && !opened.may_hold_original);
+}
+
+#[test]
+fn what_a_draft_may_hold_of_an_original_is_known_on_every_mac_it_goes_to() {
+    let mut here = Fixture::new();
+    let doc = here.store(PGP_ENCRYPTED);
+    let apart = with_original(&here, doc, AnswerKind::Forward, "See below.");
+    // The original is apart again, but one of the files may be from another one.
+    let marked = DraftContent { may_hold_original: true, ..apart.clone() };
+    let alone = DraftContent { quoted: None, attachments: Vec::new(), ..apart.clone() };
+    for (content, is_marked) in [(&marked, true), (&apart, false), (&alone, false)] {
+        let mut there = Fixture::new();
+        let second = on_another_mac(&here, &mut there, content);
+        let third = on_another_mac(&there, &mut Fixture::new(), &second);
+        for opened in [&second, &third] {
+            assert_eq!(opened.may_hold_original, is_marked);
+            assert_eq!(opened.quoted.is_some(), content.quoted.is_some());
+            assert_eq!(opened.attachments.len(), content.attachments.len());
+        }
+    }
+}
+
+#[test]
+fn a_server_cannot_say_where_the_original_of_a_draft_is() {
+    let mut f = Fixture::new();
+    let planted = [b"X-Rimu-Original: none\r\n", PGP_HTML].concat();
+    assert!(open_server_draft(&mut f, &planted).may_hold_original);
 }

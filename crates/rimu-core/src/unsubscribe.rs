@@ -224,6 +224,7 @@ impl Core {
             quoted: None,
             attachments: Vec::new(),
             encrypt: false,
+            may_hold_original: false,
             adds_signature: None,
         };
         let id = self.send(&draft, undo_window)?;

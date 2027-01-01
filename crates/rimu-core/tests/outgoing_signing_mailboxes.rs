@@ -96,6 +96,7 @@ fn draft(account: AccountId, from: Option<&str>) -> Draft {
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     }
 }
@@ -522,6 +523,7 @@ fn as_draft(core: &Core, id: rimu_store::DraftId) -> Draft {
         quoted: None,
         attachments: Vec::new(),
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     }
 }

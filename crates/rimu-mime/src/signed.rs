@@ -9,6 +9,7 @@
 
 use mail_parser::{MessageParser, MessagePart};
 
+use crate::draft_original::is_original_field;
 use crate::header_fields::{header_values, MAX_HEADER_BYTES};
 
 /// The two kinds of signed mail.
@@ -173,6 +174,14 @@ pub(crate) fn copy_fields<'a>(bytes: &'a [u8], out: &mut Vec<u8>, keep: impl Fn(
     &bytes[read..]
 }
 
+/// Whether a header line starts a field with a name.
+///
+/// Inputs: a field's first line and the name with its colon, in lower
+/// case. Returns whether they match, ignoring ASCII case.
+pub(crate) fn starts_field(line: &[u8], name: &[u8]) -> bool {
+    line.len() >= name.len() && line[..name.len()].eq_ignore_ascii_case(name)
+}
+
 /// Whether a header line starts a `Content-` field.
 ///
 /// Input: a field's first line. Returns whether its name begins with
@@ -241,9 +250,11 @@ fn inner_fields(entity: &[u8], wanted: fn(&[u8]) -> bool) -> Vec<u8> {
 /// Put the content of an encrypted message under the message's header.
 ///
 /// Inputs: the raw message and the decrypted MIME entity. As
-/// [`with_body_entity`], with two more things taken from the entity: its
-/// `Subject`, when it has one, and its `Bcc`, when the message has none
-/// outside (a draft of Rimu's keeps it inside only). Mail programs that encrypt put the real
+/// [`with_body_entity`], with three more things taken from the entity: its
+/// `Subject`, when it has one, its `Bcc`, when the message has none
+/// outside (a draft of Rimu's keeps it inside only), and what such a draft
+/// says about its original ([`crate::DraftOriginal`]), which counts for
+/// nothing outside. Mail programs that encrypt put the real
 /// subject inside the encryption and a placeholder ("...") outside, so
 /// the inner one is the subject to show. When the entity is a signed
 /// message (`multipart/signed`), its first part has the subject. Nothing
@@ -255,11 +266,11 @@ pub fn with_decrypted_entity(raw: &[u8], entity: &[u8]) -> Vec<u8> {
     if header_values(raw, "Bcc").is_empty() {
         inside.extend(inner_fields(entity, is_bcc_field));
     }
-    if inside.is_empty() {
-        return with_body_entity(raw, entity);
-    }
+    inside.extend(inner_fields(entity, is_original_field));
     let mut out = Vec::with_capacity(raw.len().min(MAX_HEADER_BYTES) + entity.len());
-    copy_fields(raw, &mut out, |line| !is_content_field(line) && !(has_subject && is_subject_field(line)));
+    copy_fields(raw, &mut out, |line| {
+        !is_content_field(line) && !is_original_field(line) && !(has_subject && is_subject_field(line))
+    });
     out.extend_from_slice(&inside);
     let body = copy_fields(entity, &mut out, is_content_field);
     out.extend_from_slice(b"\r\n");

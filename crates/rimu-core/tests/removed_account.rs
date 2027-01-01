@@ -36,6 +36,7 @@ fn queue(core: &Core, account: AccountId, subject: &str) -> OutboxId {
             inline_cid: None,
         }],
         encrypt: false,
+        may_hold_original: false,
         adds_signature: None,
     };
     core.send(&draft, Duration::from_secs(60)).unwrap()

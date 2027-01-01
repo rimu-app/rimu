@@ -183,6 +183,7 @@ fn draft(account: AccountId, to: Vec<Address>) -> Draft {
         attachments: Vec::new(),
         adds_signature: None,
         encrypt: true,
+        may_hold_original: false,
     }
 }
 
@@ -457,6 +458,28 @@ fn a_cancelled_message_is_a_draft_with_its_lock_closed() {
     database.execute("DELETE FROM pgp_key_address", []).unwrap();
     let again = me.core.send_cancelled_again(saved, hour).unwrap();
     assert_eq!(me.core.store().outgoing_encryption(again).unwrap(), Some(OutgoingEncryption::Pgp));
+}
+
+#[test]
+fn a_message_that_may_hold_an_original_says_so_to_its_draft_and_to_nobody_else() {
+    let (me, _) = Person::with_pgp(ME);
+    let (anna, anna_key) = Person::with_pgp(ANNA);
+    me.add_key(anna_key.public_armored.as_bytes(), ANNA);
+    for (uid, may_hold_original) in [(1, true), (2, false)] {
+        let mail = Draft { may_hold_original, ..draft(me.account, vec![someone("Anna Petrova", ANNA)]) };
+        let id = me.core.send(&mail, Duration::from_secs(60)).unwrap();
+        let saved = me.core.outgoing_to_draft(id).unwrap().expect("a draft");
+        assert_eq!(me.core.store().draft(saved).unwrap().may_hold_original, may_hold_original);
+        // Undo of Cancel queues it again, and Cancel takes it back again.
+        let id = me.core.send_cancelled_again(saved, Duration::from_secs(60)).unwrap();
+        let saved = me.core.outgoing_to_draft(id).unwrap().expect("a draft");
+        assert_eq!(me.core.store().draft(saved).unwrap().may_hold_original, may_hold_original);
+
+        let raw = me.encrypted(&mail);
+        let doc = anna.receive("INBOX", MailboxRole::Inbox, uid, &raw);
+        let read = anna.core.readable_message(doc).unwrap();
+        assert!(holds(&read, "Subject: The door") && !holds(&read, "X-Rimu-"), "{}", String::from_utf8_lossy(&read));
+    }
 }
 
 #[test]

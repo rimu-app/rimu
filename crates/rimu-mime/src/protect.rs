@@ -17,23 +17,16 @@
 
 use base64::Engine;
 
+use crate::draft_original::is_original_field;
 use crate::header_fields::header_values;
 use crate::legacy_display::with_legacy_display;
-use crate::signed::{copy_fields, is_bcc_field, is_content_field, is_subject_field, with_crlf};
+use crate::signed::{copy_fields, is_bcc_field, is_content_field, is_subject_field, starts_field, with_crlf};
 
 /// What the subject of an encrypted message reads outside the encryption.
 pub const HIDDEN_SUBJECT: &str = "[...]";
 
 /// How many characters of base64 go on one line.
 const BASE64_LINE_CHARS: usize = 76;
-
-/// Whether a header line starts a field with a name.
-///
-/// Inputs: a field's first line and the name with its colon, in lower
-/// case. Returns whether they match, ignoring ASCII case.
-fn starts_field(line: &[u8], name: &[u8]) -> bool {
-    line.len() >= name.len() && line[..name.len()].eq_ignore_ascii_case(name)
-}
 
 /// Whether a header field stays outside the encryption alone.
 ///
@@ -48,13 +41,18 @@ fn is_outside_only(line: &[u8]) -> bool {
 /// The header fields of an encrypted message outside the encryption.
 ///
 /// Input: the raw message as it was built. Returns its header fields
-/// without the `Content-` ones and `Bcc`, which only a draft has and whose
-/// server has no need to know it, the subject replaced by
-/// [`HIDDEN_SUBJECT`], every line ending in CRLF.
+/// without the `Content-` ones and the two that only a draft has and whose
+/// server has no need to know them, `Bcc` and where its original is
+/// ([`crate::DraftOriginal`]), the subject replaced by [`HIDDEN_SUBJECT`],
+/// every line ending in CRLF.
 fn outer_header(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     copy_fields(raw, &mut out, |line| {
-        !is_content_field(line) && !is_subject_field(line) && !is_bcc_field(line) && !starts_field(line, b"hp-outer:")
+        !is_content_field(line)
+            && !is_subject_field(line)
+            && !is_bcc_field(line)
+            && !is_original_field(line)
+            && !starts_field(line, b"hp-outer:")
     });
     out.extend_from_slice(format!("Subject: {HIDDEN_SUBJECT}\r\n").as_bytes());
     with_crlf(&out)
