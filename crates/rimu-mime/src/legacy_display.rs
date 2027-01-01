@@ -12,6 +12,7 @@ use mail_parser::{Message, MessageParser, MessagePart, PartKind};
 
 use crate::charset::part_text;
 use crate::entity_writer::leaf;
+use crate::html_tags::tags;
 use crate::signed::with_body_entity;
 
 /// The parameter that marks a part whose text starts with such lines.
@@ -110,8 +111,7 @@ fn escaped(text: &str) -> String {
 /// Where the content of an HTML document starts: after its `<body>` tag,
 /// or at the start when it has none.
 fn html_content_start(html: &str) -> usize {
-    let lower = html.to_ascii_lowercase();
-    lower.find("<body").and_then(|at| lower[at..].find('>').map(|end| at + end + 1)).unwrap_or(0)
+    tags(html).find(|tag| tag.is("body") && !tag.closes).map_or(0, |tag| tag.range.end)
 }
 
 /// Put a message's subject at the top of its text.
@@ -172,11 +172,14 @@ fn without_shown_fields(kind: TextKind, text: &str) -> Option<String> {
             None
         }
         TextKind::Html => {
-            let lower = text.to_ascii_lowercase();
-            let class = lower.find(HTML_CLASS)?;
-            let start = lower[..class].rfind("<div")?;
-            let end = class + lower[class..].find("</div>")? + "</div>".len();
-            Some(format!("{}{}", &text[..start], &text[end..]))
+            let mut divs = tags(text).filter(|tag| tag.is("div"));
+            let shown = divs.find(|tag| !tag.closes && tag.has_class(HTML_CLASS))?;
+            let mut open = 1;
+            let end = divs.find(|tag| {
+                open = if tag.closes { open - 1 } else { open + 1 };
+                open == 0
+            })?;
+            Some(format!("{}{}", &text[..shown.range.start], &text[end.range.end..]))
         }
     }
 }

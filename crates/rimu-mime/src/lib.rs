@@ -15,6 +15,7 @@ mod entity_writer;
 mod files;
 mod header_fields;
 mod header_list;
+mod html_tags;
 mod ids;
 mod legacy_display;
 mod list_unsubscribe;

@@ -251,6 +251,51 @@ mod tests {
         }
     }
 
+    /// Encrypt an HTML message with the subject "Planning" and read it again.
+    ///
+    /// Input: the HTML. Returns the HTML a program sees that does not know
+    /// the standard, the HTML Rimu shows and the text Rimu reads.
+    fn sent_and_read(html: &str) -> (String, String, String) {
+        let raw = format!(
+            "From: gleb@work.example\r\nSubject: Planning\r\nMIME-Version: 1.0\r\n\
+             Content-Type: text/html; charset=utf-8\r\n\r\n{html}"
+        );
+        let entity = protected_entity(raw.as_bytes());
+        let shown = |raw: &[u8]| match crate::display_body(raw) {
+            Some(crate::DisplayBody::Html(html)) => html,
+            other => panic!("no HTML: {other:?}"),
+        };
+        let sent = encrypted_pgp_message(raw.as_bytes(), "-----BEGIN PGP MESSAGE-----\n");
+        let opened = with_decrypted_entity(&sent, &entity);
+        let read = parse_message(&opened, &no_extract).unwrap();
+        assert_eq!(read.subject, "Planning");
+        let elsewhere = String::from_utf8(entity).unwrap().replace("hp-legacy-display", "x-unknown");
+        (shown(elsewhere.as_bytes()), shown(&opened), read.body_text)
+    }
+
+    #[test]
+    fn the_subject_goes_into_the_body_whatever_its_tag_says() {
+        for start in ["<html><body title=\"A > B\">", "<!-- <body> --><style>a{}/*<body>*/</style><BODY\n class='x'>"] {
+            let html = format!("{start}<p>Body text</p></body></html>");
+            let (elsewhere, here, text) = sent_and_read(&html);
+            assert!(elsewhere.contains(&format!("{start}<div class=\"header-protection")), "{elsewhere}");
+            assert_eq!(here.trim_end(), html);
+            assert_eq!(text.trim(), "Body text");
+        }
+    }
+
+    #[test]
+    fn a_style_sheet_that_names_the_subjects_element_stays() {
+        for html in [
+            "<head><style>.header-protection-legacy-display { color: black }</style></head><body><p>Body text</p></body>",
+            "<body><!-- header-protection-legacy-display --><p>Body text</p><div>More</div></body>",
+        ] {
+            let (_, here, text) = sent_and_read(html);
+            assert_eq!(here.trim_end(), html);
+            assert!(text.trim_start().starts_with("Body text") && !text.contains("Planning"), "{text}");
+        }
+    }
+
     #[test]
     fn a_header_field_is_added_once() {
         let raw = b"From: a@b.example\r\nSubject: x\r\n\r\nAutocrypt: text\r\n";
