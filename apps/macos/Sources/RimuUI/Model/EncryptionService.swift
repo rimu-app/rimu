@@ -58,8 +58,15 @@ public protocol EncryptionService: AnyObject, Sendable {
 
     /// Whether what is inside encrypted mail is listed and searched.
     ///
-    /// - Returns: The stored choice; off until the user turns it on.
+    /// - Returns: The choice the core follows; off until the user turns it on.
     func searchEncryptedMail() -> Bool
+
+    /// The choice as the store has it. Turning the search off is followed a
+    /// moment before it is stored, and only then no list shows what was inside.
+    ///
+    /// - Returns: The stored choice.
+    /// - Throws: `RimuError` when it cannot be read.
+    func storedSearchEncryptedMail() throws -> Bool
 
     /// Store the choice and bring the lists and the search index in line.
     ///

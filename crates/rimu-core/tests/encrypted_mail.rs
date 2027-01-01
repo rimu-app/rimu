@@ -192,6 +192,32 @@ fn a_signed_part_inside_the_encryption_is_checked_too() {
     assert_eq!(f.core.signing_status(unsigned).unwrap(), None);
 }
 
+/// The search is off a moment before the store has that, and only then do
+/// rows hide what was inside: who is about to list mail waits for the store.
+#[test]
+fn rows_hide_the_inside_once_the_store_has_the_search_as_off() {
+    let mut f = Fixture::with_keys();
+    f.core.set_search_encrypted_mail(true).unwrap();
+    let doc = f.inbox(PGP_ENCRYPTED);
+    let writer = rusqlite::Connection::open(f._dir.path().join("store").join("rimu.db")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::thread::scope(|scope| {
+        let turning_off = scope.spawn(|| f.core.set_search_encrypted_mail(false));
+        while f.core.search_encrypted_mail() {
+            std::thread::yield_now();
+        }
+        assert!(f.core.stored_search_encrypted_mail().unwrap());
+        assert_eq!(f.row(doc).subject, "Offer for the studio");
+        writer.execute_batch("COMMIT").unwrap();
+        while f.core.stored_search_encrypted_mail().unwrap() {
+            std::thread::yield_now();
+        }
+        assert_ne!(f.row(doc).subject, "Offer for the studio");
+        turning_off.join().unwrap().unwrap();
+    });
+    assert_eq!(f.row(doc).subject, "...");
+}
+
 /// The warning about an undo that was given up while encrypted mail was
 /// searched names the message as the list does once that is off, also after a
 /// restart.

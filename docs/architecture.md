@@ -653,10 +653,11 @@ stay in the Keychain or on a smart card, which does the decryption step itself.
 "Search encrypted mail". A draft or a waiting message is stored readable, with
 what it quotes of encrypted mail, even when it will be sent encrypted. When the
 search is turned off again, lists and searches hide the text at once, before the
-slower cleaning of the indexes has finished. A choice the database does not
-have yet is in the file `search-choice` in the data folder. The next launch
-applies it before it shows mail. So turning the search off survives a quit, and
-is tried again at each launch if the database could not store it.
+slower cleaning of the indexes has finished. Until the database has that choice,
+the file `search-opt-out` in the data folder notes it. The next launch then turns
+the search off before it shows mail. So it survives a quit, and is tried again
+at each launch if the database could not store it. Turning the search on is not
+noted, so an old note can only ever turn it off.
 
 Previewing or opening an attachment writes a readable temporary copy. A copy for
 Quick Look goes when Quick Look closes or shows another file, and one that is
@@ -713,9 +714,9 @@ for and which.
 **Drafts** go to the server as they are while the lock is open. With the lock
 closed the copy is encrypted to the user alone, with the subject and Bcc hidden.
 If the user has no key for that now, the draft stays on this Mac, and a readable
-copy from before the lock was closed stays on the server until an encrypted one
-was uploaded.
-Two copies that differ only in the lock are two versions.
+copy from before the lock was closed stays on the server. It stays until a sync
+has uploaded the encrypted one and the server has removed the old one. Two copies
+that differ only in the lock are two versions.
 
 ## Bridge
 

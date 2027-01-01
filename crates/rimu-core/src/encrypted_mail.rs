@@ -703,6 +703,15 @@ impl Core {
         self.encryption.search.load(Ordering::SeqCst)
     }
 
+    /// Whether the store has "Search encrypted mail" as on.
+    ///
+    /// [`Core::set_search_encrypted_mail`] turns the search off a moment
+    /// before that is stored, and lists can show what was inside until it is.
+    /// Returns an error if the store cannot be read.
+    pub fn stored_search_encrypted_mail(&self) -> Result<bool> {
+        stored_search_setting(self.store())
+    }
+
     /// Turn "Search encrypted mail" on or off.
     ///
     /// Input: the new choice. It is stored, and stored mail follows at

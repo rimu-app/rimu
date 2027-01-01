@@ -77,7 +77,7 @@ extension LaunchSteps {
             environment: .live(),
             activityStorage: FileActivityLogStorage(directory: directory.url),
             storageStatsMemory: FileStorageStatsMemory(directory: directory.url),
-            pendingSearchChoice: FilePendingSearchChoice(directory: directory.url),
+            pendingSearchOptOut: FilePendingSearchOptOut(directory: directory.url),
             themesFolder: ThemeLibrary.folder(in: directory),
             pgpKeys: PgpKeyStore.live(dataDirectory: directory.url, environment: ProcessInfo.processInfo.environment)
         )

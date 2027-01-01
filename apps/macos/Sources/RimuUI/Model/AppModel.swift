@@ -143,8 +143,8 @@ public final class AppModel {
     public let labelDrag: LabelDragModel = LabelDragModel()
     /// The open "Delete the folder …?" confirmation, if any (see `AppModel+Folders`).
     public internal(set) var folderDelete: FolderDeleteRequest?
-    /// Keeps a choice about searching encrypted mail until the core has it.
-    @ObservationIgnored let pendingSearchChoice: PendingSearchChoice
+    /// Notes that the search of encrypted mail was turned off until the core has that.
+    @ObservationIgnored let pendingSearchOptOut: PendingSearchOptOut
     /// How often the main window was closed (`MailWindow`).
     private(set) var mainWindowClosings: Int = 0
     /// Whether the main window is open. It opens with the app.
@@ -379,7 +379,7 @@ public final class AppModel {
     ///   - environment: Preferences, dock and notifications (inert unless the app passes `.live()`).
     ///   - activityStorage: Where the Activity log is kept (memory unless the app passes a file).
     ///   - storageStatsMemory: Where the Activity footer's statistics are remembered (memory unless the app passes a file).
-    ///   - pendingSearchChoice: Keeps a choice about searching encrypted mail until the core has it (memory unless the app passes a file).
+    ///   - pendingSearchOptOut: Notes that the search of encrypted mail was turned off until the core has that (memory unless the app passes a file).
     ///   - themesFolder: Where imported themes are copied (`<data>/themes`); `nil` uses a fresh temporary folder.
     ///   - deliverySleep: How delivery timers wait (tests drive it by hand).
     ///   - pgpKeys: Where OpenPGP secret keys are kept (nowhere unless the app passes its store).
@@ -400,13 +400,13 @@ public final class AppModel {
         environment: AppEnvironment = .inert(),
         activityStorage: ActivityLogStorage = MemoryActivityLogStorage(),
         storageStatsMemory: StorageStatsMemory = MemoryStorageStatsMemory(),
-        pendingSearchChoice: PendingSearchChoice = MemoryPendingSearchChoice(),
+        pendingSearchOptOut: PendingSearchOptOut = MemoryPendingSearchOptOut(),
         themesFolder: URL? = nil,
         deliverySleep: @escaping @Sendable (Duration) async throws -> Void = RealSleep.wait,
         pgpKeys: PgpKeyStore = .none()
     ) {
         self.pgpKeys = pgpKeys
-        self.pendingSearchChoice = pendingSearchChoice
+        self.pendingSearchOptOut = pendingSearchOptOut
         self.delivery = DeliveryCoordinator(
             service: service, secrets: secrets, isOn: environment.startsServices, sleep: deliverySleep)
         self.activity = ActivityLog(storage: activityStorage, statsMemory: storageStatsMemory)

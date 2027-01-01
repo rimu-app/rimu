@@ -68,9 +68,16 @@ extension RimuMailService {
 
     /// Forwards to `Rimu.searchEncryptedMail()`.
     ///
-    /// - Returns: The stored choice.
+    /// - Returns: The choice the core follows.
     public func searchEncryptedMail() -> Bool {
         core.searchEncryptedMail()
+    }
+
+    /// Forwards to `Rimu.storedSearchEncryptedMail()`.
+    ///
+    /// - Returns: The stored choice.
+    public func storedSearchEncryptedMail() throws -> Bool {
+        try core.storedSearchEncryptedMail()
     }
 
     /// Forwards to `Rimu.setSearchEncryptedMail(on:)`.

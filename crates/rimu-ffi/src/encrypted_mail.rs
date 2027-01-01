@@ -270,6 +270,14 @@ impl Rimu {
         self.core.search_encrypted_mail()
     }
 
+    /// Whether the store has "Search encrypted mail" as on. Turning it off
+    /// is stored a moment after [`Rimu::search_encrypted_mail`] says so, and
+    /// lists can show what was inside until then. Returns a storage error if
+    /// it cannot be read.
+    pub fn stored_search_encrypted_mail(&self) -> Result<bool> {
+        Ok(self.core.stored_search_encrypted_mail()?)
+    }
+
     /// Turn "Search encrypted mail" on or off. Stored mail follows before
     /// this returns (each encrypted message is opened again), so call it
     /// off the main thread.

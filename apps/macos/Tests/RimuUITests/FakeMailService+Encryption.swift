@@ -30,6 +30,8 @@ final class FakeEncryptionStore: @unchecked Sendable {
     private var originalAction: (@Sendable () throws -> Void)?
     /// Every search choice that was handed over, in the order it took effect or failed.
     private var choices: [Bool] = []
+    /// Whether the search is being turned off: it is off, and not stored yet.
+    private var isTurningOff: Bool = false
     /// Called before a search choice is stored, outside the lock; throws to fail it.
     private var choiceHook: (@Sendable (Bool) throws -> Void)?
     /// Called once the search choice was read, outside the lock.
@@ -249,9 +251,14 @@ final class FakeEncryptionStore: @unchecked Sendable {
     ///
     /// - Returns: The choice.
     func searchChoice() -> Bool {
-        let choice: Bool = lock.withLock { searches }
+        let choice: Bool = lock.withLock { searches && !isTurningOff }
         lock.withLock { choiceReadHook }?()
         return choice
+    }
+
+    /// The choice as it is stored.
+    var storedSearchChoice: Bool {
+        lock.withLock { searches }
     }
 
     /// See `EncryptionService.setSearchEncryptedMail(on:)`.
@@ -260,8 +267,11 @@ final class FakeEncryptionStore: @unchecked Sendable {
     /// - Returns: `relistChanges`.
     func setSearchChoice(_ on: Bool) throws -> UInt64 {
         let hook: (@Sendable (Bool) throws -> Void)? = lock.withLock { choiceHook }
+        // As the core does: off at once, stored a moment later.
+        lock.withLock { isTurningOff = !on }
         let refusal: Result<Void, Error> = Result { try hook?(on) }
         return try lock.withLock {
+            isTurningOff = false
             choices.append(on)
             try refusal.get()
             if let failure { throw failure }
@@ -361,6 +371,13 @@ extension FakeMailService {
     /// - Returns: The choice.
     func searchEncryptedMail() -> Bool {
         encryptionStore.searchChoice()
+    }
+
+    /// See `EncryptionService.storedSearchEncryptedMail()`.
+    ///
+    /// - Returns: The stored choice.
+    func storedSearchEncryptedMail() throws -> Bool {
+        encryptionStore.storedSearchChoice
     }
 
     /// See `EncryptionService.setSearchEncryptedMail(on:)`.

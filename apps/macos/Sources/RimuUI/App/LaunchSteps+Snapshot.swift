@@ -56,7 +56,7 @@ extension LaunchSteps {
             environment: .snapshot(preferences: preferences),
             activityStorage: activityStorage,
             storageStatsMemory: FileStorageStatsMemory(directory: directory.url),
-            pendingSearchChoice: FilePendingSearchChoice(directory: directory.url),
+            pendingSearchOptOut: FilePendingSearchOptOut(directory: directory.url),
             themesFolder: ThemeLibrary.folder(in: directory),
             pgpKeys: .none()
         )
