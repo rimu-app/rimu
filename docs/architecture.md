@@ -662,8 +662,12 @@ does not take that for "there is no key" and refuses to queue the message.
 A key or certificate must name the sending address. S/MIME signatures are made
 by the system with the key in the Keychain.
 
-All mail from an address with an OpenPGP key carries the public key in an
-`Autocrypt` header, signed or not.
+Mail from an address with an OpenPGP key carries the public key in an
+`Autocrypt` header, signed or not. The header is left out when mail cannot be
+encrypted to the key now, when the address is not ASCII, and when the key does
+not fit the format: five packets and 10 KiB. A separate subkey for signing is
+not in it, so a reader who has the key only from there cannot check signatures
+made with that subkey. A primary key that may not sign is not sent at all.
 
 ## Encrypting outgoing mail
 
@@ -684,7 +688,12 @@ to the sender too. Bcc is refused, because the message shows how many keys it is
 for and which.
 
 **The subject** is `[...]` outside, and the real header fields are inside (RFC
-9788). Copies of drafts on the server are encrypted to the user alone.
+9788). Once the message is sent, the outbox too keeps only what was sent.
+
+**Drafts** go to the server as they are while the lock is open. With the lock
+closed the copy is encrypted to the user alone, with the subject hidden. If the
+user has no key for that now, the draft stays on this Mac. Two copies that
+differ only in the lock are two versions.
 
 ## Bridge
 

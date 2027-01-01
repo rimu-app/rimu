@@ -102,19 +102,20 @@ and the signer is trusted, grey that nobody vouches for the key, and red that
 the signature does not fit.
 
 When the address you send from has a key or certificate, a lock stands beside it.
-Close the lock to encrypt the message. Everyone in To and Cc needs a key. Rimu
-learns keys from the mail people send you, and you can add one from a file. Rest
-the pointer on the closed lock to see whose keys are used. If somebody has none,
-the message is not sent until you remove them, add their key or open the lock.
-Encrypted mail cannot have Bcc.
+Close the lock to encrypt the message. Everyone in To and Cc needs a PGP key, or
+everyone an S/MIME certificate. Rimu learns both from the mail people send you: a
+certificate comes with signed mail and counts if your Mac trusts it. A PGP key
+can also be added from a file. Rest the pointer on the closed lock to see whose
+keys are used. If somebody has none, the message is not sent until you remove
+them, get their key or open the lock. Encrypted mail cannot have Bcc.
 
 The subject is hidden too: others see `[...]`, and so does your own list of sent
 mail unless encrypted mail is searchable.
 
-Mail from an account with a PGP key carries its public key, so that others can
-write to you encrypted. Settings › Accounts makes, imports and exports the key.
-Export the private key as well and keep the file: without the key, mail encrypted
-to it cannot be opened again.
+Mail from an account with a PGP key carries its public key if the key fits the
+Autocrypt format, so that others can write to you encrypted. Settings › Accounts
+makes, imports and exports the key. Export the private key as well and keep the
+file: without the key, mail encrypted to it cannot be opened again.
 
 You can make encrypted mail searchable. Its words are then stored unencrypted on
 your Mac.
