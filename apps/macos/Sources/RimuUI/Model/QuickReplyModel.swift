@@ -75,8 +75,8 @@ public final class QuickReplyModel {
     /// with its original, as the core did not give that; it is asked again
     /// before the mode or message changes.
     @ObservationIgnored private(set) var hasUnknownFiles: Bool
-    /// Whether the files that a removal left of an original were found since (`ComposeDraft.mayHoldOriginal`).
-    @ObservationIgnored private var foundFilesLeft: Bool = false
+    /// Whether it is known since which files a removal left of an original (`ComposeDraft.mayHoldOriginal`).
+    @ObservationIgnored private var knowsFilesLeft: Bool = false
     /// The answer the user was last asked to check files of unknown origin for.
     @ObservationIgnored private var askedToCheckFor: (mode: QuickReplyMode, targetID: UInt64)?
 
@@ -268,26 +268,21 @@ public final class QuickReplyModel {
         return found
     }
 
-    /// Whether the core is to be asked which files came with an original
-    /// before the mode or message changes.
-    var needsOriginalFiles: Bool {
-        hasUnknownFiles || compose.draft.mayHoldOriginal
-    }
-
     /// Tell which files of the draft came with an original, once the core
-    /// gives that. For files left by a removal the message answered now need
-    /// not be the one they came with: they are known only if one is found.
+    /// gives that. Files that a removal left are all known only when it is
+    /// known which message they are from: the one answered now can be another.
     ///
-    /// - Parameter files: The files the original comes with; `nil` when the
-    ///   core still cannot say.
-    func recognizeOriginalFiles(_ files: [DraftFile]?) {
-        guard needsOriginalFiles, let files else {
-            return
+    /// - Parameter files: What the core gave.
+    func recognizeOriginalFiles(_ files: OriginalFiles) {
+        if hasUnknownFiles, case .success(let known) = files.known {
+            coreAttachmentIDs.formUnion(Self.originalAttachments(among: compose.draft.attachments, from: known))
+            hasUnknownFiles = false
         }
-        let found: Set<UUID> = Self.originalAttachments(among: compose.draft.attachments, from: files)
-        coreAttachmentIDs.formUnion(found)
-        hasUnknownFiles = false
-        foundFilesLeft = foundFilesLeft || !found.isEmpty
+        knowsFilesLeft = false
+        if compose.draft.mayHoldOriginal, let left = files.left {
+            coreAttachmentIDs.formUnion(Self.originalAttachments(among: compose.draft.attachments, from: left))
+            knowsFilesLeft = files.leftOf != nil && files.leftOf == compose.filesLeftOf
+        }
     }
 
     /// The user's own files, as far as is known: those that stay in another answer.
@@ -305,7 +300,7 @@ public final class QuickReplyModel {
     /// an encrypted original: the one the draft carries, or one that was
     /// taken out without them.
     private var mayKeepOriginalFiles: Bool {
-        (carriesUnknownFiles || (compose.draft.mayHoldOriginal && !foundFilesLeft)) && !ownFiles.isEmpty
+        (carriesUnknownFiles || (compose.draft.mayHoldOriginal && !knowsFilesLeft)) && !ownFiles.isEmpty
     }
 
     /// Whether switching the answer could send files of an encrypted
@@ -500,6 +495,9 @@ public final class QuickReplyModel {
     public func close() {
         isOpen = false
         closings += 1
+        // What was asked about the files is asked again when it is opened.
+        askedToCheckFor = nil
+        compose.wasAskedToCheck = false
         // What closes is what the box shows: a change still being read is dropped.
         cancelRetarget()
     }
@@ -508,6 +506,7 @@ public final class QuickReplyModel {
     /// conversation): nothing asked of it there is carried out any more.
     func leftReader() {
         closings += 1
+        askedToCheckFor = nil
         cancelRetarget()
     }
 
@@ -580,6 +579,7 @@ public final class QuickReplyModel {
     ///   - targetID: The message answered.
     public func retarget(_ info: DraftInfo, mode: QuickReplyMode, targetID: UInt64) {
         let adds: Bool = mode.kind == self.mode.kind ? compose.addsSignature : compose.account?.signs(mode.kind) ?? false
+        let answeredBefore: UInt64 = self.targetID
         self.mode = mode
         self.targetID = targetID
         compose.forwardOf = Self.forwardOf(mode: mode, target: targetID)
@@ -589,8 +589,11 @@ public final class QuickReplyModel {
         // The files of an encrypted original the user put in go with it.
         let own: [ComposeAttachment] = ownFiles
         let mayKeepOriginals: Bool = mayKeepOriginalFiles
+        if carriesUnknownFiles {
+            compose.noteFilesLeft(of: answeredBefore)
+        }
         hasUnknownFiles = false
-        foundFilesLeft = false
+        knowsFilesLeft = false
         askedToCheckFor = nil
         compose.includedOriginal = nil
         compose.originalChoices += 1

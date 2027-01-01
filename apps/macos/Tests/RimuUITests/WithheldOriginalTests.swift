@@ -298,11 +298,17 @@ final class WithheldOriginalTests: XCTestCase {
             }
             service.encryptionStore.onOriginal(nil)
             await app.setQuickReplyMode(.reply)
+            if isOpenedAgain {
+                // Which message they are from is not known any more, so the rest is asked about.
+                XCTAssertEqual(quick.mode, .forward)
+                await app.setQuickReplyMode(.reply)
+            }
             XCTAssertEqual(quick.mode, .reply)
             let sent: DraftInfo = try await send(app, service)
             XCTAssertEqual(sent.attachments.map(\.filename), ["mine.txt"], "opened again: \(isOpenedAgain)")
             XCTAssertEqual(sent.subject, "Re: Encrypted message")
-            XCTAssertFalse(sent.encrypt || sent.mayHoldOriginal)
+            XCTAssertFalse(sent.encrypt)
+            XCTAssertEqual(sent.mayHoldOriginal, isOpenedAgain)
         }
     }
 
@@ -355,11 +361,64 @@ final class WithheldOriginalTests: XCTestCase {
                     XCTAssertFalse(quick.compose.draft.cc.contains("carl@example.com"), name)
                     continue
                 }
+                if isOpenedAgain {
+                    XCTAssertEqual(quick.mode, .reply, name)
+                    await app.setQuickReplyMode(.replyAll)
+                }
                 let sent: DraftInfo = try await send(app, service)
                 XCTAssertTrue(sent.cc.contains("carl@example.com"), name)
                 XCTAssertEqual(sent.attachments.map(\.filename), ["mine.txt"], name)
             }
         }
+    }
+
+    /// Files of one message stay unknown when those of another are found:
+    /// they are looked up in their own message, and asked about while that
+    /// does not open.
+    func testFilesOfOneMessageDoNotGoWithAnAnswerToAnother() async throws {
+        for (opensFirst, includesSecond) in [(true, true), (true, false), (false, true), (false, false)] {
+            let name: String = "first opens: \(opensFirst), second included: \(includesSecond)"
+            let service: FakeMailService = makeService()
+            service.encryptionStore.setOpens(2)
+            service.setAttachments(
+                [AttachmentFile(filename: "other.txt", mime: "application/octet-stream", data: Data("other".utf8))], for: 2)
+            let (app, quick) = try await makeForwardWithFilesLeft(service)
+            await app.openQuickReply(.forward, to: 2)
+            await app.openQuickReply(.forward, to: 2)
+            XCTAssertEqual(quick.targetID, 2, name)
+            quick.compose.draft.to = "new@example.com"
+            service.encryptionStore.onOriginal(nil)
+            service.encryptionStore.setOpens(1, opensFirst)
+            if includesSecond {
+                await quick.toggleEncryptedOriginal()
+                XCTAssertEqual(files(quick), ["mine.txt", "terms.txt", "other.txt"], name)
+            }
+            await app.setQuickReplyMode(.replyAll)
+            guard opensFirst else {
+                XCTAssertEqual(quick.mode, .forward, name)
+                XCTAssertEqual(quick.compose.draft.to, "new@example.com", name)
+                continue
+            }
+            XCTAssertEqual(quick.mode, .replyAll, name)
+            let sent: DraftInfo = try await send(app, service)
+            XCTAssertEqual(sent.attachments.map(\.filename), ["mine.txt"], name)
+        }
+    }
+
+    /// A request to check the files ends when the box closes: asking for the
+    /// same answer when it opens again is not the approval.
+    func testClosingTheBoxEndsARequestToCheck() async throws {
+        let service: FakeMailService = makeService()
+        let (app, quick) = try await makeForwardWithFilesLeft(service)
+        await app.setQuickReplyMode(.replyAll)
+        XCTAssertEqual(quick.mode, .forward)
+        app.closeQuickReply()
+        await app.openQuickReply(.replyAll)
+        XCTAssertTrue(quick.isOpen)
+        XCTAssertEqual(quick.mode, .forward)
+        XCTAssertFalse(quick.compose.draft.cc.contains("carl@example.com"))
+        await app.setQuickReplyMode(.replyAll)
+        XCTAssertEqual(quick.mode, .replyAll)
     }
 
     /// Files approved by opening the lock are approved for that answer only too.

@@ -163,6 +163,10 @@ public final class ComposeModel: Identifiable {
     /// The decrypted original in the draft and the files that came with it,
     /// once known (`includeEncryptedOriginal()`).
     @ObservationIgnored var includedOriginal: IncludedOriginal?
+    /// The message whose original left files in the draft that nobody could
+    /// tell apart (`ComposeDraft.mayHoldOriginal`). `nil` when that is not
+    /// known, as for a draft opened again, or when it can be more than one.
+    @ObservationIgnored var filesLeftOf: UInt64?
     /// Whether the user was asked to check a draft that may hold parts of
     /// an encrypted original since it was opened: the next click opens the lock.
     @ObservationIgnored var wasAskedToCheck: Bool = false

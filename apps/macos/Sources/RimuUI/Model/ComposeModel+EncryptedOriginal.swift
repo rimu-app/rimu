@@ -110,9 +110,10 @@ extension ComposeModel {
             let files: [ComposeAttachment] = original.attachments.map(ComposeAttachment.init(file:))
             var updated: ComposeDraft = draft
             updated.attachments.removeAll { left.contains($0.id) }
-            // None of it was there: what is may be from another message.
+            // Other files may be from another message, or from a forward of this one, which has more.
+            let isAllKnown: Bool = answered.kind == .forward && filesLeftOf == answered.messageID
             updated.mayHoldOriginal = updated.mayHoldOriginal
-                && (updated.encrypts || (left.isEmpty && !updated.attachments.isEmpty))
+                && (updated.encrypts || (!isAllKnown && !updated.attachments.isEmpty))
             updated.quoted = original.quoted
             updated.attachments += files
             if updated.subject == original.withheldSubject {
@@ -160,6 +161,7 @@ extension ComposeModel {
             }
         }
         if included == nil {
+            noteFilesLeft(of: answered?.messageID)
             updated.mayHoldOriginal = true
         } else if openingLock, !updated.mayHoldOriginal {
             updated.encrypts = false
@@ -174,6 +176,14 @@ extension ComposeModel {
         } else if openingLock, draft.encrypts {
             openLock()
         }
+    }
+
+    /// An original goes and its files stay, as they are not known. Call it
+    /// before the draft is marked.
+    ///
+    /// - Parameter messageID: The message it is from, if known.
+    func noteFilesLeft(of messageID: UInt64?) {
+        filesLeftOf = draft.mayHoldOriginal && filesLeftOf != messageID ? nil : messageID
     }
 
     /// Open the lock of a draft that carries no original apart from its

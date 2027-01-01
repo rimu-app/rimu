@@ -807,7 +807,7 @@ extension AppModel {
         let request: UUID = quick.beginRetarget(mode: mode, targetID: target, needsShown: needsShown)
         let conversation: Int64 = quick.threadID
         let read: Result<DraftInfo, Error> = await quickReplyDraft(mode, to: target)
-        let originalFiles: Result<[DraftFile], Error>? = quick.needsOriginalFiles ? await self.originalFiles(of: quick) : nil
+        let originalFiles: OriginalFiles = await self.originalFiles(of: quick)
         // The reader may not know yet what the store has. That holds for the
         // message the box answers already too: another mode takes its
         // recipients in place of those shown.
@@ -829,11 +829,11 @@ extension AppModel {
         guard isAnswerable else {
             return .superseded
         }
-        quick.recognizeOriginalFiles(try? originalFiles?.get())
+        quick.recognizeOriginalFiles(originalFiles)
         var outcome: Result<DraftInfo, Error> = read
         if quick.exposesOriginalFilesElsewhere, case .success = read {
             if quick.carriesUnknownFiles {
-                if case .failure(let error) = originalFiles {
+                if case .failure(let error) = originalFiles.known {
                     outcome = .failure(error)
                 }
             } else if !quick.approvesFiles(in: mode, to: target) {
@@ -943,20 +943,31 @@ extension AppModel {
         }
     }
 
+    /// Ask the core which files of a quick reply came with an original.
+    ///
+    /// - Parameter quick: The quick reply.
+    /// - Returns: The files, as far as they were not known.
+    private func originalFiles(of quick: QuickReplyModel) async -> OriginalFiles {
+        let target: UInt64 = quick.targetID
+        let leftOf: UInt64? = quick.compose.filesLeftOf
+        let isMarked: Bool = quick.compose.draft.mayHoldOriginal
+        let known: Result<[DraftFile], Error>? = quick.hasUnknownFiles ? await knownFiles(of: quick) : nil
+        // They can have come with a forward before, which has all of them.
+        let left: EncryptedOriginal? = isMarked ? await encryptedOriginal(of: leftOf ?? target, kind: .forward) : nil
+        return OriginalFiles(known: known, left: left?.attachments, leftOf: leftOf)
+    }
+
     /// Ask the core for the files that come with what a quick reply answers
     /// now, in its present mode.
     ///
     /// - Parameter quick: The quick reply.
     /// - Returns: The files of the core's draft and, when the box carries an
-    ///   encrypted original or may hold files of one, of that; or why either
-    ///   cannot be read.
-    private func originalFiles(of quick: QuickReplyModel) async -> Result<[DraftFile], Error> {
+    ///   encrypted original, of that; or why either cannot be read.
+    private func knownFiles(of quick: QuickReplyModel) async -> Result<[DraftFile], Error> {
         let service: MailService = self.service
         let target: UInt64 = quick.targetID
-        let isMarked: Bool = quick.compose.draft.mayHoldOriginal
-        // Files that were left can have come with a forward before, which has all of them.
-        let kind: AnswerKind = isMarked ? .forward : quick.mode.answerKind
-        let carriesEncrypted: Bool = quick.compose.sendsEncryptedOriginal || isMarked
+        let kind: AnswerKind = quick.mode.answerKind
+        let carriesEncrypted: Bool = quick.compose.sendsEncryptedOriginal
         do {
             let fresh: DraftInfo = try await quickReplyDraft(quick.mode, to: target).get()
             guard carriesEncrypted else {
