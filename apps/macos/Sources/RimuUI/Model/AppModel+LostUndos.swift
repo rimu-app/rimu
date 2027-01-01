@@ -18,10 +18,18 @@ extension AppModel {
             return
         }
         let service: MailService = self.service
-        let (mailboxes, current): ([MailboxInfo], [LostUndoInfo]) = await Background.value {
-            let mailboxes: [MailboxInfo] = (try? service.mailboxes(accountId: accountID)) ?? []
-            return (mailboxes, lost.map { Self.withCurrentSubject($0, from: service) })
-        }
+        var mailboxes: [MailboxInfo] = []
+        var current: [LostUndoInfo] = []
+        var revision: Int
+        // Read again when the choice about the search changed meanwhile: the log has forgotten what it had by then.
+        repeat {
+            revision = encryption.searchChoiceRevision
+            let wasTurnedOff: Bool = encryption.wasSearchTurnedOff
+            (mailboxes, current) = await Background.value {
+                let mailboxes: [MailboxInfo] = (try? service.mailboxes(accountId: accountID)) ?? []
+                return (mailboxes, lost.map { Self.withCurrentSubject($0, from: service, wasSearchTurnedOff: wasTurnedOff) })
+            }
+        } while revision != encryption.searchChoiceRevision
         for group in ActivityEvents.lostUndoGroups(current, mailboxes: mailboxes) {
             let entry: ActivityEntry = ActivityEvents.lostUndo(
                 accountID: accountID, accountName: accountName, group: group, now: Date())
@@ -35,13 +43,20 @@ extension AppModel {
     /// - Parameters:
     ///   - undo: The lost Undo as the core told it.
     ///   - service: The mail core. Blocks; call off the main thread.
-    /// - Returns: The lost Undo; as it was when the message is gone, and
-    ///   without a subject when the message cannot be read.
-    nonisolated private static func withCurrentSubject(_ undo: LostUndoInfo, from service: MailService) -> LostUndoInfo {
+    ///   - wasSearchTurnedOff: Whether the search of encrypted mail was
+    ///     turned off since the app started: the subject may be from before that.
+    /// - Returns: The lost Undo; as it was when the message is gone, but
+    ///   without a subject when that may be from inside an encrypted message
+    ///   the search was turned off for, or when the message cannot be read.
+    nonisolated private static func withCurrentSubject(
+        _ undo: LostUndoInfo, from service: MailService, wasSearchTurnedOff: Bool
+    ) -> LostUndoInfo {
         var current: LostUndoInfo = undo
         do {
             if let row = try service.messageRow(messageId: undo.messageId) {
                 current.subject = row.subject
+            } else if wasSearchTurnedOff {
+                current.subject = ""
             }
         } catch {
             current.subject = ""

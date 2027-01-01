@@ -220,6 +220,38 @@ final class LostUndoTests: XCTestCase {
         XCTAssertEqual(model.activity.entries.first?.detail?.message, "(no subject)")
     }
 
+    /// The subject of a message that is gone may be from inside an encrypted
+    /// one: it is not told once the search was turned off, nor when that
+    /// happens while the subjects are read, nor after the search is on again.
+    func testTheSubjectOfAMessageThatIsGoneIsNotToldOnceTheSearchWasOff() async throws {
+        for isOffBefore in [true, false] {
+            let (service, model) = await makeApp()
+            model.setSearchEncryptedMail(true)
+            await model.encryption.searchChoiceWriter?.value
+            await model.tellLostUndos([lost(99)], accountID: 1, accountName: "Work")
+            XCTAssertEqual(model.activity.entries.first?.detail?.message, "Subject 99")
+            let hold: HeldCall = HeldCall()
+            if isOffBefore {
+                model.setSearchEncryptedMail(false)
+                await model.encryption.searchChoiceWriter?.value
+                model.setSearchEncryptedMail(true)
+                await model.encryption.searchChoiceWriter?.value
+                hold.release()
+            }
+            service.beforeMessageRowHook = { hold.wait() }
+            let telling: Task<Void, Never> = Task { await model.tellLostUndos([lost(99)], accountID: 1, accountName: "Work") }
+            if !isOffBefore {
+                try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+                model.setSearchEncryptedMail(false)
+                await model.encryption.searchChoiceWriter?.value
+                hold.release()
+            }
+            await telling.value
+            XCTAssertEqual(model.activity.entries.count, 2)
+            XCTAssertEqual(model.activity.entries.first?.detail?.message, "(no subject)", "off before: \(isOffBefore)")
+        }
+    }
+
     /// Turning the search of encrypted mail off takes the subjects out of the
     /// log, in the window and on disk, also of rows from an earlier launch.
     /// Turning it on leaves them, and other errors keep their details.

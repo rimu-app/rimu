@@ -19,6 +19,7 @@ extension AppModel {
     public func setSearchEncryptedMail(_ on: Bool) {
         environment.preferences.set(on, forKey: Self.searchChoiceToWriteKey)
         encryption.searchesEncryptedMail = on
+        encryption.wasSearchTurnedOff = encryption.wasSearchTurnedOff || !on
         encryption.searchChoiceRevision += 1
         encryption.waitingSearchChoice = on
         guard encryption.searchChoiceWriter == nil else {

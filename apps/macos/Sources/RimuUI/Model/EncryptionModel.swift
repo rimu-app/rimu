@@ -96,6 +96,9 @@ public final class EncryptionModel {
     @ObservationIgnored var waitingSearchChoice: Bool?
     /// Gives the core those choices, one after the other, while there are any.
     @ObservationIgnored var searchChoiceWriter: Task<Void, Never>?
+    /// Whether the search was turned off since the app started, also when it
+    /// was turned on again: subjects read before may be from inside encrypted mail.
+    @ObservationIgnored var wasSearchTurnedOff: Bool = false
     /// Counts the choices and the times the writer was done with them: what
     /// was read from the core before the latest of these says nothing about now.
     @ObservationIgnored var searchChoiceRevision: Int = 0
