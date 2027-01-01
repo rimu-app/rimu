@@ -20,8 +20,10 @@ use crate::sanitize::RemoteContent;
 /// long word or link wrap where it would overflow its box
 /// (`overflow-wrap:break-word`; not `anywhere`, which would also let a table
 /// squeeze its columns narrower than their words and cut them mid-word), wraps
-/// long preformatted lines (one would otherwise make the app zoom the whole
-/// mail out to fit it), and styles
+/// long preformatted lines, also inside a word (one would otherwise make the
+/// app zoom the whole mail out to fit it; a table row with preformatted text
+/// in several cells, such as line numbers beside code, keeps its words
+/// whole), and styles
 /// the placeholder of a blocked image (`.rimu-blocked`; the design's
 /// bg/inset, border/strong, text/tertiary and icon colours for both
 /// appearances). Each of those colours reads a `--rimu-*` custom property
@@ -52,7 +54,8 @@ body{font:var(--rimu-font-size,15px)/1.5 var(--rimu-font,-apple-system,system-ui
 margin:16px 20px;overflow-wrap:break-word}\
 img{max-width:100%;height:auto}\
 pre,code{font:calc(var(--rimu-font-size,15px) - 2px)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}\
-pre{white-space:pre-wrap}\
+pre{white-space:pre-wrap;overflow-wrap:anywhere}\
+:where(tr:has(>:first-child pre):has(>:nth-child(n+2) pre)) pre{overflow-wrap:break-word}\
 blockquote{margin:0 0 0 12px;padding-left:12px;border-left:2px solid color-mix(in srgb,currentColor 25%,transparent)}\
 .rimu-blocked{display:inline-block;position:relative;box-sizing:border-box;width:100%;height:48px;\
 max-width:100%;overflow:hidden;vertical-align:top;\
@@ -234,7 +237,8 @@ mod tests {
         let body_rule =
             BASE_STYLE.split('}').find(|rule| rule.starts_with("body{")).expect("the base style has a body rule");
         assert!(body_rule.contains("overflow-wrap:break-word"), "{body_rule}");
-        assert!(!BASE_STYLE.contains("overflow-wrap:anywhere"));
+        let anywhere = BASE_STYLE.split('}').filter(|rule| rule.contains("overflow-wrap:anywhere"));
+        assert_eq!(anywhere.collect::<Vec<_>>(), ["pre{white-space:pre-wrap;overflow-wrap:anywhere"]);
         // The last block ends the body: no gap under it.
         assert!(BASE_STYLE.contains(".rimu-simple>:last-child>:last-child>:last-child{margin-bottom:0}"));
         // A table of figures keeps whole words; one too wide is zoomed out by the app.
@@ -247,7 +251,7 @@ mod tests {
     #[test]
     fn preformatted_text_wraps() {
         // One long line would otherwise make the app zoom the whole mail out.
-        assert!(BASE_STYLE.contains("}pre{white-space:pre-wrap}"));
+        assert!(BASE_STYLE.contains("}pre{white-space:pre-wrap;overflow-wrap:anywhere}"));
     }
 
     #[test]

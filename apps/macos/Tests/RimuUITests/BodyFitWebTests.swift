@@ -300,6 +300,35 @@ final class BodyFitWebTests: XCTestCase {
         }
     }
 
+    /// Preformatted text without a space (a token, a long path) wraps inside a
+    /// layout table too, so the text around it keeps its size.
+    func testLongPreformattedWordWrapsInALayoutTable() async throws {
+        let token: String = String(repeating: "a1b2c3d4", count: 30)
+        let link: String = "https://example.com/" + String(repeating: "reports/", count: 30)
+        let spacer: String = "<td width=\"20\">&nbsp;</td>"
+        for cells: String in ["<td><pre>\(token)</pre></td>", "\(spacer)<td><pre>\(link)</pre></td>"] {
+            let body: String = "<p>The key:</p><table width=\"100%\"><tr>\(cells)</tr></table><p>Keep it.</p>"
+            for width: CGFloat in [360, 900] {
+                let stage: Stage = try await show(try document(body: body), width: width)
+                defer { stage.window.close() }
+                XCTAssertEqual(stage.webView.pageZoom, 1, "\(width)")
+                XCTAssertFalse(stage.webView.scrollsSideways, "\(width)")
+            }
+        }
+    }
+
+    /// Line numbers beside code, both preformatted, stay on one line.
+    func testLineNumbersBesideCodeAreNotBroken() async throws {
+        let code: String = String(repeating: "one two three ", count: 30)
+        let body: String = "<table><tr><td><pre id=\"number\">1234</pre></td><td><pre>\(code)</pre></td></tr></table>"
+        let stage: Stage = try await show(try document(body: body), width: 600)
+        defer { stage.window.close() }
+        XCTAssertEqual(stage.webView.pageZoom, 1)
+        let height: Double = try await number(
+            "document.querySelector('td pre').getBoundingClientRect().height", in: stage.webView)
+        XCTAssertLessThan(height, 30, "one line")
+    }
+
     /// Mail that sets how its preformatted text wraps keeps its own rule.
     func testMailThatForbidsWrappingIsStillZoomedOut() async throws {
         let line: String = String(repeating: "one two three ", count: 60)
@@ -313,7 +342,7 @@ final class BodyFitWebTests: XCTestCase {
     /// is one line high, at page zoom 1 and zoomed out in a narrower pane.
     func testRatingsTableKeepsWholeWords() async throws {
         let ratings: String = try fixture("ratings_table")
-        XCTAssertFalse(ratings.contains("overflow-wrap:anywhere"), "the core linked into the tests has the current base style")
+        XCTAssertTrue(ratings.contains("margin:16px 20px;overflow-wrap:break-word}"), "the core linked into the tests has the current base style")
         for width: CGFloat in [640, 480] {
             let stage: Stage = try await show(ratings, width: width)
             defer { stage.window.close() }

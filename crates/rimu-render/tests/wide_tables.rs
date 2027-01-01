@@ -17,7 +17,9 @@ const WIDE_TABLE: &str = include_str!("fixtures/wide_table.html");
 #[test]
 fn base_style_does_not_break_words_anywhere() {
     assert!(BASE_STYLE.contains("margin:16px 20px;overflow-wrap:break-word}"));
-    assert!(!BASE_STYLE.contains("overflow-wrap:anywhere"));
+    for rule in BASE_STYLE.split('}').filter(|rule| rule.contains("overflow-wrap:anywhere")) {
+        assert!(rule.starts_with("pre{"), "{rule}");
+    }
 }
 
 #[test]
@@ -38,7 +40,7 @@ fn ratings_table_keeps_its_widths_and_words() {
     ] {
         assert!(doc.contains(needle), "missing {needle:?} in {doc}");
     }
-    assert!(!doc.contains("overflow-wrap:anywhere"));
+    assert!(!doc.replace(BASE_STYLE, "").contains("overflow-wrap:anywhere"));
 }
 
 #[test]
