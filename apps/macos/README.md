@@ -110,8 +110,9 @@ keys are used. If somebody has none, the message is not sent until you remove
 them, get their key or open the lock. Encrypted mail cannot have Bcc.
 
 Close the lock before you write something secret. Drafts are copied to the server
-as you write, readable while the lock is open. A copy from before is replaced by
-an encrypted one, but the server may have kept it elsewhere.
+as you write, readable while the lock is open. An earlier readable copy stays in
+Drafts until the next sync that can encrypt the message, which needs your key.
+The server may keep other copies after that.
 
 The subject is hidden too: others see `[...]`, and so does your own list of sent
 mail unless encrypted mail is searchable.
