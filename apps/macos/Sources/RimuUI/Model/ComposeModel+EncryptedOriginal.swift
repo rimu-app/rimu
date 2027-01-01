@@ -75,9 +75,9 @@ extension ComposeModel {
     /// "Include unencrypted": put the original into the draft with its
     /// files, and its subject unless the user wrote another. A signature
     /// placed at the very end leaves the text, as the core adds it after the
-    /// original. Nothing happens when by the time the core answers the draft
-    /// answers something else or in another way, the lock was opened or
-    /// closed, or a readable answer goes to somebody it did not go to
+    /// original. Nothing happens when by the time the core answers another
+    /// choice was made about the original (`originalChoices`), also one that
+    /// was taken back, or a readable answer goes to somebody it did not go to
     /// before: the original was not asked for then. An original that cannot
     /// be read or is too large is reported as a file is.
     public func includeEncryptedOriginal() async {
@@ -86,12 +86,11 @@ extension ComposeModel {
         }
         beginAddition()
         defer { endAddition() }
-        let encrypts: Bool = draft.encrypts
-        let changes: Int = answerChanges
+        let choice: Int = originalChoices
         let audience: [String] = self.audience
         let read: Result<EncryptedOriginal, Error> = await readEncryptedOriginal(of: answered)
-        guard await handOffEnded(), leavesOutEncryptedOriginal, self.answered == answered, answerChanges == changes,
-            draft.encrypts == encrypts, encrypts || self.audience.allSatisfy({ isIn(audience, $0) })
+        guard await handOffEnded(), leavesOutEncryptedOriginal, self.answered == answered, originalChoices == choice,
+            draft.encrypts || self.audience.allSatisfy({ isIn(audience, $0) })
         else {
             return
         }
@@ -118,7 +117,8 @@ extension ComposeModel {
     /// with its files, and its subject unless the user wrote another. For a
     /// draft opened again the core is asked what came with the original;
     /// when it cannot say, or the message answered is gone, the original
-    /// goes and a note asks to check the rest.
+    /// goes and a note asks to check the rest. Nothing happens when another
+    /// choice was made about the original while the core was asked.
     ///
     /// - Parameter openingLock: Whether the message stops being encrypted by
     ///   the same change, so it is never unencrypted with the original in
@@ -129,9 +129,11 @@ extension ComposeModel {
         }
         beginAddition()
         defer { endAddition() }
+        originalChoices += 1
+        let choice: Int = originalChoices
         if includedOriginal == nil, let answered {
             let read: Result<EncryptedOriginal, Error> = await readEncryptedOriginal(of: answered)
-            guard await handOffEnded(), sendsEncryptedOriginal, self.answered == answered else {
+            guard await handOffEnded(), sendsEncryptedOriginal, self.answered == answered, originalChoices == choice else {
                 return
             }
             if case .success(let original) = read {

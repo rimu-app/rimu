@@ -118,6 +118,9 @@ public final class ComposeModel: Identifiable {
             if !draft.bcc.isEmpty {
                 showsBcc = true
             }
+            if draft.encrypts != oldValue.encrypts {
+                originalChoices += 1
+            }
             if draft != oldValue {
                 draftRevision += 1
                 draftDidChange(from: oldValue)
@@ -163,9 +166,11 @@ public final class ComposeModel: Identifiable {
     /// Whether the user was asked to check a draft that may hold parts of
     /// an encrypted original since it was opened: the next click opens the lock.
     @ObservationIgnored var wasAskedToCheck: Bool = false
-    /// Counts the changes of what the draft answers and how
-    /// (`QuickReplyModel.retarget`): an original asked for before one is not put in after it.
-    @ObservationIgnored var answerChanges: Int = 0
+    /// Counts the choices about the original: what the draft answers and how
+    /// (`QuickReplyModel.retarget`), each time the lock is opened or closed,
+    /// and each removal. What was asked for before one of them is not done
+    /// after it, also when they cancel each other out.
+    @ObservationIgnored var originalChoices: Int = 0
     /// Where the window stands.
     public internal(set) var phase: ComposePhase = .editing
     /// Why the last send failed, shown in the window.

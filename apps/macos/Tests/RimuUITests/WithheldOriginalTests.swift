@@ -100,6 +100,67 @@ final class WithheldOriginalTests: XCTestCase {
         XCTAssertNotNil(same.compose.draft.quoted)
     }
 
+    /// Closing and opening the lock while the original is read takes it out
+    /// of the answer, for good: the draft is as unlocked as when it was asked
+    /// for, but that was another choice.
+    func testAnOriginalDoesNotComeBackAfterTheLockWasOpened() async throws {
+        for mode in [QuickReplyMode.reply, .forward] {
+            let service: FakeMailService = makeService()
+            let (_, quick) = try await makeBox(service, mode)
+            quick.compose.draft.to = "ann@example.net, "
+            quick.setUserText("FYI")
+            let hold: HeldCall = HeldCall()
+            let reads: LockedBox<Int> = LockedBox(0)
+            service.encryptionStore.onOriginal {
+                var index: Int = 0
+                reads.update { (index, $0) = ($0, $0 + 1) }
+                if index == 0 { hold.wait() }
+            }
+            let including: Task<Void, Never> = Task { await quick.toggleEncryptedOriginal() }
+            try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+            await quick.toggleEncryption()
+            XCTAssertTrue(quick.compose.draft.encrypts && quick.compose.sendsEncryptedOriginal, "\(mode)")
+            await quick.toggleEncryption()
+            XCTAssertFalse(quick.compose.draft.encrypts, "\(mode)")
+            hold.release()
+            await including.value
+
+            XCTAssertNil(quick.compose.draft.quoted, "\(mode)")
+            XCTAssertEqual(files(quick), [], "\(mode)")
+            XCTAssertFalse(quick.compose.draft.subject.contains("Message 1"), "\(mode)")
+            await quick.compose.saveNow()
+            let saved: DraftInfo = try XCTUnwrap(service.drafts().first.flatMap { service.savedDraft($0.id) })
+            XCTAssertTrue(!saved.encrypt && saved.quoted == nil && saved.attachments.isEmpty, "\(mode)")
+            await quick.toggleEncryptedOriginal()
+            XCTAssertTrue(quick.compose.sendsEncryptedOriginal, "asked for anew: \(mode)")
+        }
+    }
+
+    /// Nor does a removal that is late undo what was chosen after it.
+    func testALateRemovalKeepsALaterChoice() async throws {
+        let service: FakeMailService = makeService()
+        try await saveLockedForward(service)
+        service.encryptionStore.onOriginal { throw RimuError.NotFound(message: "not now") }
+        let (_, quick) = try await makeBox(service, nil)
+        let hold: HeldCall = HeldCall()
+        let reads: LockedBox<Int> = LockedBox(0)
+        service.encryptionStore.onOriginal {
+            var index: Int = 0
+            reads.update { (index, $0) = ($0, $0 + 1) }
+            if index == 0 { hold.wait() }
+        }
+        let opening: Task<Void, Never> = Task { await quick.toggleEncryption() }
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        await quick.toggleEncryption()
+        XCTAssertFalse(quick.compose.draft.encrypts)
+        await quick.toggleEncryption()
+        XCTAssertTrue(quick.compose.draft.encrypts && quick.compose.sendsEncryptedOriginal)
+        hold.release()
+        await opening.value
+        XCTAssertTrue(quick.compose.draft.encrypts && quick.compose.sendsEncryptedOriginal)
+        XCTAssertEqual(files(quick), ["mine.txt", "terms.txt", "plan.png"])
+    }
+
     // MARK: Files of unknown origin
 
     /// Save a locked forward with the original in it.

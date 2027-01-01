@@ -535,7 +535,7 @@ public final class QuickReplyModel {
         let mayKeepOriginals: Bool = hasUnknownFiles && compose.sendsEncryptedOriginal && !own.isEmpty
         hasUnknownFiles = false
         compose.includedOriginal = nil
-        compose.answerChanges += 1
+        compose.originalChoices += 1
         coreAttachmentIDs = Set(fresh.attachments.map(\.id))
         // What a new box for this mode and message starts with: switching
         // alone leaves the reply untouched, so it is not saved as a draft.
