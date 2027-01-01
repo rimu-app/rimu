@@ -6,8 +6,9 @@ import RimuCore
 extension AppModel {
     /// At launch, before any mail is shown: hand each account's stored
     /// OpenPGP key to the core, let it read the Keychain's S/MIME
-    /// certificates (the packaged app only) and read what it holds; then,
-    /// in the background, bring lists and search in line with the keys.
+    /// certificates (the packaged app only), read what it holds and write a
+    /// choice about its search that the last run did not; then, in the
+    /// background, bring lists and search in line with the keys.
     func prepareEncryption() async {
         let revision: Int = encryption.searchChoiceRevision
         let service: MailService = self.service
@@ -19,6 +20,7 @@ extension AppModel {
         if let loaded {
             apply(loaded, readAt: revision)
         }
+        await writeSearchChoiceOfLastRun()
         relistEncryptedMailInBackground()
     }
 

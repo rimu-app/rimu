@@ -54,10 +54,13 @@ extension AppModel {
     func prepareForQuit(timeout: Duration, without givenUp: [UUID: QuitVersion] = [:]) async -> QuitPreparation {
         let end: ContinuousClock.Instant = .now + timeout
         let removals: [Task<Void, Error>] = Array(accountRemovals.values)
+        // What is not over in time is done at the next launch.
+        let searchChoice: Task<Void, Never>? = encryption.searchesEncryptedMail ? nil : encryption.searchChoiceWriter
         let removing: Task<Void, Never> = Task { @MainActor in
             for removal in removals {
                 _ = try? await removal.value
             }
+            await searchChoice?.value
         }
         // Held here: nothing else may hold an editor whose box was left.
         let left: [ComposeModel] = compose.leftEditors

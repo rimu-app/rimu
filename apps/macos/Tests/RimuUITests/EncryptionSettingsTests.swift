@@ -292,6 +292,64 @@ final class EncryptionSettingsTests: XCTestCase {
         }
     }
 
+    /// A choice made while the one before is still being carried out holds
+    /// after a quit: the quit waits for it a while, and the next launch gives
+    /// it to the core when that was not enough.
+    func testAQuitDoesNotLoseASearchChoice() async {
+        for isOver in [true, false] {
+            let (service, store, model) = await makeApp()
+            let hold: HeldCall = HeldCall()
+            let isFirst: LockedBox<Bool> = LockedBox(true)
+            service.encryptionStore.beforeSearchChoice { _ in
+                var waits: Bool = false
+                isFirst.update { (waits, $0) = ($0, false) }
+                if waits { hold.wait() }
+            }
+            model.setSearchEncryptedMail(true)
+            await waitUntil { hold.isWaiting }
+            model.setSearchEncryptedMail(false)
+            if isOver {
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    hold.release()
+                }
+            }
+            let quit: QuitPreparation = await model.prepareForQuit(timeout: isOver ? .seconds(5) : .milliseconds(50))
+            XCTAssertEqual(quit, .saved)
+            XCTAssertEqual(service.encryptionStore.searchChoices, isOver ? [true, false] : [])
+
+            // The core as the last run left it.
+            let next: FakeMailService = isOver ? service : FakeMailService()
+            if !isOver { try? next.setSearchEncryptedMail(on: true) }
+            let restarted: AppModel = AppModel(
+                service: next, secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }),
+                environment: model.environment, pgpKeys: store)
+            await restarted.prepareEncryption()
+            XCTAssertFalse(next.searchEncryptedMail(), "before any mail is shown")
+            XCTAssertFalse(restarted.encryption.searchesEncryptedMail)
+            XCTAssertNil(model.environment.preferences.object(forKey: AppModel.searchChoiceToWriteKey))
+            hold.release()
+            await model.encryption.searchChoiceWriter?.value
+        }
+    }
+
+    /// A launch does not wait until all mail is listed again.
+    func testALaunchDoesNotWaitForAllMailToBeListedAgain() async {
+        let (service, store, model) = await makeApp()
+        let hold: HeldCall = HeldCall()
+        service.encryptionStore.beforeSearchChoice { _ in hold.wait() }
+        model.environment.preferences.set(true, forKey: AppModel.searchChoiceToWriteKey)
+        let restarted: AppModel = AppModel(
+            service: service, secrets: SecretStore(dataDirectory: directory, keychain: { _, _ in nil }),
+            environment: model.environment, pgpKeys: store)
+        await restarted.prepareEncryption()
+        XCTAssertTrue(restarted.encryption.searchesEncryptedMail)
+        XCTAssertFalse(service.searchEncryptedMail())
+        hold.release()
+        await restarted.encryption.searchChoiceWriter?.value
+        XCTAssertTrue(service.searchEncryptedMail())
+    }
+
     /// A choice that fails does not touch a later one; when the last one
     /// fails, the checkbox shows what the core has, which is not always the
     /// opposite of the choice.
