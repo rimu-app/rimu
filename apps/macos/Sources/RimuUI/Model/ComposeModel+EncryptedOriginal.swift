@@ -75,10 +75,11 @@ extension ComposeModel {
     /// "Include unencrypted": put the original into the draft with its
     /// files, and its subject unless the user wrote another. A signature
     /// placed at the very end leaves the text, as the core adds it after the
-    /// original. Nothing happens when the draft answers something else, or
-    /// the lock was opened or closed, by the time the core answers: what was
-    /// asked for an encrypted answer never goes into a readable one. An original that cannot be read or is too
-    /// large is reported as a file is.
+    /// original. Nothing happens when by the time the core answers the draft
+    /// answers something else or in another way, the lock was opened or
+    /// closed, or a readable answer goes to somebody it did not go to
+    /// before: the original was not asked for then. An original that cannot
+    /// be read or is too large is reported as a file is.
     public func includeEncryptedOriginal() async {
         guard acceptsEdits, leavesOutEncryptedOriginal, let answered else {
             return
@@ -86,8 +87,12 @@ extension ComposeModel {
         beginAddition()
         defer { endAddition() }
         let encrypts: Bool = draft.encrypts
+        let changes: Int = answerChanges
+        let audience: [String] = self.audience
         let read: Result<EncryptedOriginal, Error> = await readEncryptedOriginal(of: answered)
-        guard await handOffEnded(), leavesOutEncryptedOriginal, self.answered == answered, draft.encrypts == encrypts else {
+        guard await handOffEnded(), leavesOutEncryptedOriginal, self.answered == answered, answerChanges == changes,
+            draft.encrypts == encrypts, encrypts || self.audience.allSatisfy({ isIn(audience, $0) })
+        else {
             return
         }
         switch read {
@@ -172,6 +177,21 @@ extension ComposeModel {
         updated.encrypts = false
         updated.mayHoldOriginal = false
         draft = updated
+    }
+
+    /// Everyone the draft goes to, in To, Cc and Bcc.
+    private var audience: [String] {
+        [draft.to, draft.cc, draft.bcc].flatMap { AddressList.parse($0).addresses }
+    }
+
+    /// Whether an address is one of some others.
+    ///
+    /// - Parameters:
+    ///   - addresses: The others.
+    ///   - address: The address.
+    /// - Returns: `true` when mail to it goes to one of their mailboxes.
+    private func isIn(_ addresses: [String], _ address: String) -> Bool {
+        addresses.contains { SenderAddresses.same($0, address) }
     }
 
     /// Tell which attachments of a draft opened again came with the

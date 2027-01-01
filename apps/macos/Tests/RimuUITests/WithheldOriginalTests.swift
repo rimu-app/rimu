@@ -26,6 +26,72 @@ final class WithheldOriginalTests: XCTestCase {
         return service
     }
 
+    /// An app over the fake with the quick reply open.
+    ///
+    /// - Parameters:
+    ///   - service: The fake.
+    ///   - mode: How it answers message 1; `nil` restores the saved draft.
+    /// - Returns: The app and its quick reply.
+    private func makeBox(_ service: FakeMailService, _ mode: QuickReplyMode?) async throws -> (AppModel, QuickReplyModel) {
+        let app: AppModel = await QuickReplyFixtures.makeModel(service)
+        await app.openQuickReply(mode)
+        let quick: QuickReplyModel = try XCTUnwrap(app.reader.quickReply)
+        await quick.compose.encryption.task?.value
+        return (app, quick)
+    }
+
+    // MARK: An original that is being read
+
+    /// Ask for the original of a readable reply, change the reply while it
+    /// is read, then let it come.
+    ///
+    /// - Parameter change: The change.
+    /// - Returns: The quick reply afterwards.
+    private func including(
+        whileRead change: (AppModel, QuickReplyModel) async -> Void
+    ) async throws -> QuickReplyModel {
+        let service: FakeMailService = makeService()
+        let (app, quick) = try await makeBox(service, .reply)
+        let hold: HeldCall = HeldCall()
+        service.encryptionStore.onOriginal { hold.wait() }
+        let including: Task<Void, Never> = Task { await quick.toggleEncryptedOriginal() }
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        await change(app, quick)
+        hold.release()
+        await including.value
+        return quick
+    }
+
+    /// It was asked for an answer to one person, and does not go to others.
+    func testAnOriginalAskedForAReplyStaysOutOfAReplyAll() async throws {
+        let quick: QuickReplyModel = try await including { app, _ in await app.setQuickReplyMode(.replyAll) }
+        XCTAssertEqual(quick.mode, .replyAll)
+        XCTAssertTrue(quick.compose.draft.cc.contains("carl@example.com"))
+        XCTAssertNil(quick.compose.draft.quoted)
+        XCTAssertEqual(quick.compose.draft.subject, "Re: Encrypted message")
+        XCTAssertTrue(quick.compose.leavesOutEncryptedOriginal, "it can be asked for again")
+        await quick.toggleEncryptedOriginal()
+        XCTAssertTrue(quick.compose.sendsEncryptedOriginal)
+    }
+
+    /// The same for somebody added by hand in any field, and for a lock
+    /// that was closed; with somebody taken out it still goes in.
+    func testAnOriginalAskedForGoesOnlyToThoseItWasAskedFor() async throws {
+        for field in [\ComposeDraft.to, \.cc, \.bcc] {
+            let quick: QuickReplyModel = try await including { _, quick in
+                quick.compose.draft[keyPath: field] += "olga@example.com, "
+            }
+            XCTAssertNil(quick.compose.draft.quoted)
+            XCTAssertEqual(quick.compose.draft.subject, "Re: Encrypted message")
+        }
+        let locked: QuickReplyModel = try await including { _, quick in quick.compose.draft.encrypts = true }
+        XCTAssertNil(locked.compose.draft.quoted)
+        let fewer: QuickReplyModel = try await including { _, quick in quick.compose.draft.to = "" }
+        XCTAssertNotNil(fewer.compose.draft.quoted)
+        let same: QuickReplyModel = try await including { _, quick in quick.setUserText("Agreed.") }
+        XCTAssertNotNil(same.compose.draft.quoted)
+    }
+
     // MARK: A draft from another Mac
 
     /// A compose window over a locked draft that came from the server.

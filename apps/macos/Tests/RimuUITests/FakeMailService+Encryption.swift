@@ -26,6 +26,8 @@ final class FakeEncryptionStore: @unchecked Sendable {
     private var senderKeys: [String: Data] = [:]
     /// The error `setSearchEncryptedMail` throws, if set.
     private var failure: RimuError?
+    /// Called when an encrypted original is asked for, outside the lock.
+    private var originalAction: (@Sendable () throws -> Void)?
     /// Called before a key file is read, outside the lock (a key that takes long).
     private var importHook: (@Sendable () -> Void)?
 
@@ -82,6 +84,19 @@ final class FakeEncryptionStore: @unchecked Sendable {
     /// - Returns: What `setOpens` said.
     func opens(_ messageID: UInt64) -> Bool {
         lock.withLock { opened.contains(messageID) }
+    }
+
+    /// What to do when an encrypted original is asked for, before it is
+    /// given: a test can wait here, or throw.
+    ///
+    /// - Parameter action: The action; `nil` for none.
+    func onOriginal(_ action: (@Sendable () throws -> Void)?) {
+        lock.withLock { originalAction = action }
+    }
+
+    /// Run the action set with `onOriginal`, on the caller's thread.
+    func originalAsked() throws {
+        try lock.withLock { originalAction }?()
     }
 
     /// Make storing the search choice fail, or stop failing.
@@ -361,6 +376,7 @@ extension FakeMailService {
     ///   - kind: How it is answered.
     /// - Returns: The whole answer's parts, for a message `setOpens` named.
     func encryptedOriginal(messageId: UInt64, kind: AnswerKind) throws -> EncryptedOriginal? {
+        try encryptionStore.originalAsked()
         guard encryptionStore.opens(messageId) else {
             return nil
         }

@@ -511,6 +511,7 @@ public final class QuickReplyModel {
         let gone: Set<UUID> = coreAttachmentIDs.union(compose.includedOriginal?.files ?? [])
         let own: [ComposeAttachment] = compose.draft.attachments.filter { !gone.contains($0.id) }
         compose.includedOriginal = nil
+        compose.answerChanges += 1
         coreAttachmentIDs = Set(fresh.attachments.map(\.id))
         // What a new box for this mode and message starts with: switching
         // alone leaves the reply untouched, so it is not saved as a draft.

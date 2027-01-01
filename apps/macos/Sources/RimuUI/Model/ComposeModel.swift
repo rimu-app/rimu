@@ -163,6 +163,9 @@ public final class ComposeModel: Identifiable {
     /// Whether the user was asked to check a draft that may hold parts of
     /// an encrypted original since it was opened: the next click opens the lock.
     @ObservationIgnored var wasAskedToCheck: Bool = false
+    /// Counts the changes of what the draft answers and how
+    /// (`QuickReplyModel.retarget`): an original asked for before one is not put in after it.
+    @ObservationIgnored var answerChanges: Int = 0
     /// Where the window stands.
     public internal(set) var phase: ComposePhase = .editing
     /// Why the last send failed, shown in the window.
