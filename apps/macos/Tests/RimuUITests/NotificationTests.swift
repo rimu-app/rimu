@@ -25,6 +25,10 @@ final class NotificationTests: XCTestCase {
     final class FakePoster: NotificationPoster {
         /// What `requestAuthorization` answers.
         var grants: Bool = true
+        /// What happens while permission is asked.
+        var whileAsked: @MainActor () -> Void = {}
+        /// What happens once a notification was posted.
+        var afterPost: @MainActor () -> Void = {}
         /// How often permission was asked.
         private(set) var requests: Int = 0
         /// Posted notifications, in order.
@@ -37,6 +41,7 @@ final class NotificationTests: XCTestCase {
         /// - Returns: `grants`.
         func requestAuthorization() async -> Bool {
             requests += 1
+            whileAsked()
             return grants
         }
 
@@ -45,6 +50,7 @@ final class NotificationTests: XCTestCase {
         /// - Parameter notification: The notification.
         func post(_ notification: MailNotification) async {
             posted.append(notification)
+            afterPost()
         }
 
         /// Keep the handler.
@@ -302,6 +308,79 @@ final class NotificationTests: XCTestCase {
                 XCTAssertEqual(arrived.message.isRead, stays, name)
                 XCTAssertEqual(rig.service.message(20)?.isRead, stays, name)
                 XCTAssertEqual(rig.poster.posted.map(\.identifier), stays ? [] : ["message-20"], name)
+            }
+        }
+    }
+
+    /// What may change about message 20 while its notification waits.
+    private enum Change: CaseIterable {
+        /// Nothing.
+        case nothing
+        /// The search of encrypted mail was turned off: the row says only the outside.
+        case relisted
+        /// The message was deleted.
+        case gone
+        /// The message cannot be read.
+        case unreadable
+        /// Previews were turned off.
+        case previewsOff
+        /// The account was turned off.
+        case accountOff
+    }
+
+    /// A notification of new mail, and of a conversation back from Snoozed,
+    /// says what may be shown when it is posted, whatever it waited for: the
+    /// system's answer or the notification before it.
+    func testWhatANotificationSaysIsReadWhenItIsPosted() async throws {
+        for isReturned in [false, true] {
+            for waitsForAnother in [false, true] {
+                for change in Change.allCases {
+                    let name: String = "returned: \(isReturned), after another: \(waitsForAnother), \(change)"
+                    let ids: [UInt64] = waitsForAnother ? [21, 20] : [20]
+                    let rig: Rig = await makeRig()
+                    rig.service.receive(ids, in: 10)
+                    rig.service.updateMessage(20) { ($0.subject, $0.preview) = ("Offer for the studio", "Private offer text") }
+                    let apply: @MainActor () -> Void = {
+                        switch change {
+                        case .nothing: break
+                        case .relisted:
+                            rig.service.updateMessage(20) { ($0.subject, $0.preview) = ("...", "Encrypted message") }
+                        case .gone: rig.service.purgeMessage(20)
+                        case .unreadable: rig.service.messageRowError = RimuError.Storage(message: "disk")
+                        case .previewsOff: rig.model.notificationSettings.showsPreview = false
+                        case .accountOff: rig.model.notificationSettings.setNotifies(false, for: 1)
+                        }
+                    }
+                    if waitsForAnother {
+                        rig.poster.afterPost = apply
+                    } else {
+                        rig.poster.whileAsked = apply
+                    }
+                    if isReturned {
+                        let rows: [MessageRow] = ids.compactMap { id in
+                            var row: MessageRow? = rig.service.message(id)
+                            row?.mailboxId = 10
+                            return row
+                        }
+                        let account: AccountInfo = try XCTUnwrap(rig.model.sidebar.accounts.first)
+                        await rig.model.notifier.returned(rows) { _ in (account, 10) }
+                    } else {
+                        await rig.model.handle(.mailChanged(accountId: 1, newMessages: 1))
+                    }
+
+                    let notes: [MailNotification] = rig.poster.posted.filter { $0.identifier == "message-20" }
+                    let texts: [[String]] = notes.map { [$0.title, $0.subtitle, $0.body] }
+                    switch change {
+                    case .nothing: XCTAssertEqual(texts, [["Sender 20", "Offer for the studio", "Private offer text"]], name)
+                    case .relisted: XCTAssertEqual(texts, [["Sender 20", "...", "Encrypted message"]], name)
+                    case .gone, .accountOff: XCTAssertEqual(texts, [], name)
+                    case .unreadable, .previewsOff: XCTAssertEqual(texts, [["New message from Sender 20", "", ""]], name)
+                    }
+                    XCTAssertEqual(
+                        notes.compactMap(\.target),
+                        notes.map { _ in NotificationTarget(messageID: 20, threadID: 20, mailboxID: 10, accountID: 1) }, name)
+                    XCTAssertEqual(rig.poster.posted.count, notes.count + (waitsForAnother ? 1 : 0), name)
+                }
             }
         }
     }

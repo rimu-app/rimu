@@ -21,7 +21,8 @@ import RimuCore
 /// (a long download stores old mail after the mark); the mark still moves
 /// over it. Permission is asked at launch (`requestAuthorizationIfNeeded`)
 /// and checked again each time something would be posted (a prompt left
-/// unanswered at launch may be allowed later); a refusal posts nothing.
+/// unanswered at launch may be allowed later); a refusal posts nothing. What
+/// a notification says is read after that, right before it is posted.
 @MainActor
 @Observable
 public final class NewMailNotifier {
@@ -119,12 +120,19 @@ public final class NewMailNotifier {
         guard settings.notifies(account.id), !fresh.isEmpty, await isAuthorized() else {
             return []
         }
-        let notifications: [MailNotification] = Self.notifications(
-            for: fresh, account: account, inboxID: inboxID, showsPreview: settings.showsPreview)
-        for notification in notifications {
-            await poster.post(notification)
+        var posted: [MailNotification] = []
+        for row in fresh.prefix(Self.perEventCap) {
+            if let notification = await currentNotification(for: row, account: account, inboxID: inboxID) {
+                await poster.post(notification)
+                posted.append(notification)
+            }
         }
-        return notifications
+        if fresh.count > Self.perEventCap, settings.notifies(account.id) {
+            let summary: MailNotification = Self.summary(of: fresh, account: account)
+            await poster.post(summary)
+            posted.append(summary)
+        }
+        return posted
     }
 
     /// Notify conversations that came back from Snoozed, in the style of
@@ -147,12 +155,10 @@ public final class NewMailNotifier {
             guard await isAuthorized() else {
                 return posted
             }
-            let notifications: [MailNotification] = Self.notifications(
-                for: [row], account: owner.account, inboxID: owner.inboxID, showsPreview: settings.showsPreview)
-            for notification in notifications {
+            if let notification = await currentNotification(for: row, account: owner.account, inboxID: owner.inboxID) {
                 await poster.post(notification)
+                posted.append(notification)
             }
-            posted += notifications
         }
         return posted
     }
@@ -204,45 +210,81 @@ public final class NewMailNotifier {
         return row.threadId != suppressedThread
     }
 
-    /// Build the notifications: up to `perEventCap` messages, then a summary.
+    /// The notification of a message with what may be shown of it now. To be
+    /// called right before it is posted: while the system was asked, the
+    /// message may have been deleted, or the search of encrypted mail turned
+    /// off. Whether the message deserves one is not asked again: a single
+    /// row can have the read state of a copy outside the Inbox.
     ///
     /// - Parameters:
-    ///   - rows: The new rows to notify, newest first.
+    ///   - row: The message as it was listed.
+    ///   - account: Its account.
+    ///   - inboxID: The account's inbox.
+    /// - Returns: The notification, without subject and preview when the
+    ///   message cannot be read; `nil` when it is gone or the account was
+    ///   turned off.
+    private func currentNotification(
+        for row: MessageRow, account: AccountInfo, inboxID: Int64
+    ) async -> MailNotification? {
+        let service: MailService = self.service
+        let messageID: UInt64 = row.id
+        var current: MessageRow = row
+        var isReadable: Bool = true
+        do {
+            guard let stored = try await Background.run({ try service.messageRow(messageId: messageID) }) else {
+                return nil
+            }
+            current = stored
+            // Actions apply where the message was listed.
+            current.mailboxId = row.mailboxId
+        } catch {
+            isReadable = false
+        }
+        guard settings.notifies(account.id) else {
+            return nil
+        }
+        return Self.notification(
+            for: current, account: account, inboxID: inboxID, showsPreview: isReadable && settings.showsPreview)
+    }
+
+    /// Build the notification of one message.
+    ///
+    /// - Parameters:
+    ///   - row: The message.
     ///   - account: The account.
-    ///   - inboxID: Its inbox (where actions apply).
+    ///   - inboxID: Its inbox (where actions apply when the row names no mailbox).
     ///   - showsPreview: Whether to show subject and preview.
-    /// - Returns: The notifications in posting order.
-    static func notifications(
-        for rows: [MessageRow],
-        account: AccountInfo,
-        inboxID: Int64,
-        showsPreview: Bool
-    ) -> [MailNotification] {
-        var result: [MailNotification] = rows.prefix(perEventCap).map { row in
-            let sender: String = MessageFormatting.sender(of: row)
-            return MailNotification(
-                identifier: "message-\(row.id)",
-                title: showsPreview ? sender : "New message from \(sender)",
-                subtitle: showsPreview ? MessageFormatting.subject(of: row) : "",
-                body: showsPreview ? row.preview : "",
-                threadIdentifier: "thread-\(row.threadId)",
-                target: NotificationTarget(
-                    messageID: row.id, threadID: row.threadId, mailboxID: row.mailboxId ?? inboxID, accountID: account.id)
-            )
-        }
-        if rows.count > perEventCap {
-            let name: String = AccountText.name(of: account)
-            result.append(
-                MailNotification(
-                    identifier: "summary-\(account.id)-\(rows[0].id)",
-                    title: "\(rows.count) new messages in \(name)",
-                    subtitle: "",
-                    body: "",
-                    threadIdentifier: "account-\(account.id)",
-                    target: nil
-                ))
-        }
-        return result
+    /// - Returns: The notification.
+    private static func notification(
+        for row: MessageRow, account: AccountInfo, inboxID: Int64, showsPreview: Bool
+    ) -> MailNotification {
+        let sender: String = MessageFormatting.sender(of: row)
+        return MailNotification(
+            identifier: "message-\(row.id)",
+            title: showsPreview ? sender : "New message from \(sender)",
+            subtitle: showsPreview ? MessageFormatting.subject(of: row) : "",
+            body: showsPreview ? row.preview : "",
+            threadIdentifier: "thread-\(row.threadId)",
+            target: NotificationTarget(
+                messageID: row.id, threadID: row.threadId, mailboxID: row.mailboxId ?? inboxID, accountID: account.id)
+        )
+    }
+
+    /// Build the summary that follows when more than `perEventCap` messages came.
+    ///
+    /// - Parameters:
+    ///   - rows: The new messages, newest first, at least one.
+    ///   - account: The account.
+    /// - Returns: The notification; it names no message.
+    private static func summary(of rows: [MessageRow], account: AccountInfo) -> MailNotification {
+        MailNotification(
+            identifier: "summary-\(account.id)-\(rows[0].id)",
+            title: "\(rows.count) new messages in \(AccountText.name(of: account))",
+            subtitle: "",
+            body: "",
+            threadIdentifier: "account-\(account.id)",
+            target: nil
+        )
     }
 
     /// Ask the system whether notifications may be posted.
