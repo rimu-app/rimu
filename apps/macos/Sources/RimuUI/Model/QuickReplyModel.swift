@@ -277,6 +277,20 @@ public final class QuickReplyModel {
         hasUnknownFiles = false
     }
 
+    /// Whether files that would stay in another answer may have come with
+    /// the encrypted original the draft carries.
+    private var mayKeepOriginalFiles: Bool {
+        hasUnknownFiles && compose.includedOriginal == nil && compose.sendsEncryptedOriginal
+            && compose.draft.attachments.contains { !coreAttachmentIDs.contains($0.id) }
+    }
+
+    /// Whether switching the answer could send files of an encrypted
+    /// original unencrypted with one they were not chosen for. The box must
+    /// stay as it is then; "Remove" takes the original out and asks to check the rest.
+    var exposesOriginalFilesElsewhere: Bool {
+        mayKeepOriginalFiles && !compose.draft.encrypts
+    }
+
     /// Open the box and give the body the keyboard.
     public func open() {
         isOpen = true
@@ -513,9 +527,10 @@ public final class QuickReplyModel {
     /// between a reply and a forward it starts over with the account's
     /// choice for the new kind of mail. An encrypted original the user put
     /// in is left out again, with its files. When it is not known which
-    /// those are, all stay: the lock then opens only after the user checked
-    /// them, and an open one gets the note to do so now. A closed lock stays
-    /// closed: an answer that was to be encrypted never stops being that by itself.
+    /// those are, all stay, and the lock then opens only after the user
+    /// checked them; with an open lock the caller does not switch at all
+    /// (`exposesOriginalFilesElsewhere`). A closed lock stays closed: an
+    /// answer that was to be encrypted never stops being that by itself.
     ///
     /// - Parameters:
     ///   - info: The core's reply or forward draft.
@@ -532,7 +547,7 @@ public final class QuickReplyModel {
         // The files of an encrypted original the user put in go with it.
         let gone: Set<UUID> = coreAttachmentIDs.union(compose.includedOriginal?.files ?? [])
         let own: [ComposeAttachment] = compose.draft.attachments.filter { !gone.contains($0.id) }
-        let mayKeepOriginals: Bool = hasUnknownFiles && compose.sendsEncryptedOriginal && !own.isEmpty
+        let mayKeepOriginals: Bool = mayKeepOriginalFiles
         hasUnknownFiles = false
         compose.includedOriginal = nil
         compose.originalChoices += 1
@@ -559,9 +574,6 @@ public final class QuickReplyModel {
         compose.draft = switched
         if mayKeepOriginals {
             compose.wasAskedToCheck = false
-            if !switched.encrypts {
-                compose.additionFailed(EncryptedOriginalText.checkRest)
-            }
         }
     }
 

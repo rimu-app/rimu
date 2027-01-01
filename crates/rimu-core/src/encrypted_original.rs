@@ -65,10 +65,11 @@ impl Core {
     /// true when the message is encrypted mail that opens, except for a
     /// draft that quotes in its text and carries no original (one begun in
     /// another mail program): it may hold the original there, so nothing
-    /// may be said about it. When the message is gone or does not open any
-    /// more, an original in a draft that is to be encrypted still counts as
-    /// one of encrypted mail, so that it never goes readable unnoticed;
-    /// any other draft does not.
+    /// may be said about it. An original of encrypted mail that does not open
+    /// any more still counts, as it was put in while that opened. When the
+    /// message is gone, an original in a draft that is to be encrypted counts
+    /// as one of encrypted mail, so that it never goes readable unnoticed; in
+    /// any other draft it does not.
     pub fn draft_answers_encrypted(
         &self,
         answered: Option<DocId>,
@@ -77,11 +78,14 @@ impl Core {
         encrypt: bool,
     ) -> bool {
         let quotes_in_text = || markdown.lines().any(|line| line.trim_start().starts_with('>'));
-        if answered.is_some_and(|doc_id| self.opens_encrypted(doc_id).unwrap_or(false)) {
-            return has_quoted || !quotes_in_text();
+        match answered.map(|doc_id| self.encryption_status(doc_id)) {
+            Some(Ok(Some(EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. }))) => {
+                has_quoted || !quotes_in_text()
+            }
+            Some(Ok(Some(EncryptionStatus::NoKey { .. } | EncryptionStatus::Damaged))) => has_quoted,
+            Some(Ok(None)) => false,
+            Some(Err(_)) | None => encrypt && has_quoted,
         }
-        let is_readable_mail = || answered.is_some_and(|doc_id| matches!(self.encryption_status(doc_id), Ok(None)));
-        encrypt && has_quoted && !is_readable_mail()
     }
 
     /// What was left out of a reply to or a forward of an encrypted message.

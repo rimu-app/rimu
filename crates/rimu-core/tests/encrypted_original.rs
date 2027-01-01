@@ -157,6 +157,9 @@ fn an_original_of_unknown_origin_in_an_encrypted_draft_is_protected() {
     f.core.set_pgp_secret_key(account, None);
     assert!(!f.core.opens_encrypted(doc).unwrap());
     assert!(answers(&f, Some(doc), true), "the key is gone, the original is not");
+    let readable = |has_quoted| f.core.draft_answers_encrypted(Some(doc), has_quoted, "", false);
+    assert!(readable(true), "with an open lock too");
+    assert!(!readable(false), "it carries nothing");
 }
 
 /// A draft that is to be encrypted and answers the sample message with

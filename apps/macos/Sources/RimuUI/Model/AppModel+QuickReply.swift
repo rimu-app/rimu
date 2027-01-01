@@ -801,7 +801,7 @@ extension AppModel {
         let request: UUID = quick.beginRetarget(mode: mode, targetID: target, needsShown: needsShown)
         let conversation: Int64 = quick.threadID
         let read: Result<DraftInfo, Error> = await quickReplyDraft(mode, to: target)
-        let originalFiles: [DraftFile]? = quick.hasUnknownFiles ? await self.originalFiles(of: quick) : nil
+        let originalFiles: Result<[DraftFile], Error>? = quick.hasUnknownFiles ? await self.originalFiles(of: quick) : nil
         // The reader may not know yet what the store has. That holds for the
         // message the box answers already too: another mode takes its
         // recipients in place of those shown.
@@ -823,9 +823,13 @@ extension AppModel {
         guard isAnswerable else {
             return .superseded
         }
-        switch read {
+        quick.recognizeOriginalFiles(try? originalFiles?.get())
+        var outcome: Result<DraftInfo, Error> = read
+        if quick.exposesOriginalFilesElsewhere, case .failure(let error) = originalFiles {
+            outcome = .failure(error)
+        }
+        switch outcome {
         case .success(let info):
-            quick.recognizeOriginalFiles(originalFiles)
             quick.retarget(info, mode: mode, targetID: target)
             return .applied
         case .failure(let error):
@@ -932,18 +936,27 @@ extension AppModel {
     ///
     /// - Parameter quick: The quick reply.
     /// - Returns: The files of the core's draft and, when the box carries an
-    ///   encrypted original, of that; `nil` when either cannot be read.
-    private func originalFiles(of quick: QuickReplyModel) async -> [DraftFile]? {
+    ///   encrypted original, of that; or why either cannot be read.
+    private func originalFiles(of quick: QuickReplyModel) async -> Result<[DraftFile], Error> {
+        let service: MailService = self.service
         let target: UInt64 = quick.targetID
+        let kind: AnswerKind = quick.mode.answerKind
         let carriesEncrypted: Bool = quick.compose.sendsEncryptedOriginal
-        guard case .success(let fresh) = await quickReplyDraft(quick.mode, to: target) else {
-            return nil
+        do {
+            let fresh: DraftInfo = try await quickReplyDraft(quick.mode, to: target).get()
+            guard carriesEncrypted else {
+                return .success(fresh.attachments)
+            }
+            let original: EncryptedOriginal? = try await Background.run {
+                try service.encryptedOriginal(messageId: target, kind: kind)
+            }
+            guard let original else {
+                return .failure(RimuError.NotFound(message: "the message can't be decrypted"))
+            }
+            return .success(fresh.attachments + original.attachments)
+        } catch {
+            return .failure(error)
         }
-        guard carriesEncrypted else {
-            return fresh.attachments
-        }
-        let original: EncryptedOriginal? = await encryptedOriginal(of: target, kind: quick.mode.answerKind)
-        return original.map { fresh.attachments + $0.attachments }
     }
 
     /// Ask the core, off the main thread, for what an answer to encrypted mail leaves out.

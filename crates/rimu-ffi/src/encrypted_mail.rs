@@ -349,13 +349,13 @@ mod tests {
         let loaded = rimu.load_draft(saved).unwrap();
         assert!(loaded.answers_encrypted && loaded.quoted.is_some());
 
-        // To be encrypted, it is protected also when the key is gone.
+        // It is protected also when the key is gone, to be encrypted or not.
         let mut locked = loaded;
         locked.encrypt = true;
         let locked = rimu.save_draft(None, locked).unwrap();
         assert!(!rimu.core.set_pgp_secret_key(account, None));
         assert!(rimu.load_draft(locked).unwrap().answers_encrypted);
-        assert!(!rimu.load_draft(saved).unwrap().answers_encrypted);
+        assert!(rimu.load_draft(saved).unwrap().answers_encrypted);
         assert!(rimu.core.set_pgp_secret_key(account, Some(READER_KEY)));
 
         let forward = rimu.forward_draft(id).unwrap();
