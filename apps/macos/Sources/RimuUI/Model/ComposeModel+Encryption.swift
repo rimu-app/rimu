@@ -69,7 +69,8 @@ extension ComposeModel {
         guard draft.encrypts else {
             return nil
         }
-        if !draft.bcc.allSatisfy({ $0.isWhitespace || $0 == "," }) {
+        // Only addresses count: text that is none has its own error.
+        if !AddressList.parse(draft.bcc).addresses.isEmpty {
             return .problem(text: OutgoingEncryptionText.bcc, address: nil)
         }
         guard let check = encryption.check else {

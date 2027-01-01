@@ -169,6 +169,40 @@ final class ComposeEncryptionTests: XCTestCase {
         }
     }
 
+    /// Only addresses in Bcc stop an encrypted message: separators and spaces
+    /// are no recipients, as in the fields, and text that is no address has
+    /// the error it has in every message.
+    func testOnlyAddressesInBccHoldTheSendBack() async throws {
+        for empty in [";", " ; ,\n; "] {
+            let service: FakeMailService = makeService()
+            let model: ComposeModel = try await makeDraft(service, bcc: empty)
+            await model.toggleEncryption()
+            await model.encryption.task?.value
+            XCTAssertNil(model.encryptionLine, "\(empty.debugDescription)")
+            XCTAssertEqual(model.encryptionLock, .closed)
+            _ = await model.send()
+            XCTAssertEqual(service.sentDrafts.map(\.encrypt), [true])
+            XCTAssertEqual(service.sentDrafts.map(\.bcc), [[]])
+        }
+        for hidden in ["olga@example.com", "; olga@example.com;", "nobody; Olga <olga@example.com>"] {
+            let service: FakeMailService = makeService()
+            let model: ComposeModel = try await makeDraft(service, bcc: hidden)
+            await model.toggleEncryption()
+            _ = await model.send()
+            XCTAssertEqual(model.encryptionLine, .problem(text: "Encrypted mail can’t have Bcc.", address: nil), hidden)
+            XCTAssertEqual(service.sentDrafts.count, 0)
+        }
+        let service: FakeMailService = makeService()
+        let invalid: ComposeModel = try await makeDraft(service, bcc: "nobody;")
+        await invalid.toggleEncryption()
+        await invalid.encryption.task?.value
+        _ = await invalid.send()
+        XCTAssertNil(invalid.encryptionLine)
+        XCTAssertEqual(invalid.sendError, "Bcc: not an address: nobody")
+        XCTAssertEqual(invalid.invalidEntries(in: .bcc), ["nobody"])
+        XCTAssertEqual(service.sentDrafts.count, 0)
+    }
+
     /// A changed key is said but holds nothing back, and gives way to the
     /// missing attachment warning.
     func testANewKeyIsSaid() async throws {
