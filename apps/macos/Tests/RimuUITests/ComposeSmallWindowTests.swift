@@ -106,6 +106,31 @@ final class ComposeSmallWindowTests: XCTestCase {
         }
     }
 
+    /// Wait until the rows rest, and a recipient takes a press in its middle.
+    /// On a busy Mac they still scroll to the line being typed after `settle()`.
+    ///
+    /// - Parameter view: The window's content.
+    /// - Returns: What shows of the first such recipient, from the top left.
+    private func restingChip(in view: NSView) async throws -> CGRect {
+        /// The first recipient in full that the mouse reaches.
+        func reachable() -> CGRect? {
+            views(RecipientMouseView.self, in: view).first { chip in
+                let middle: CGPoint = CGPoint(x: chip.shown.midX, y: view.bounds.height - chip.shown.midY)
+                return chip.shown.height > 20 && view.hitTest(view.superview?.convert(middle, from: nil) ?? middle) === chip.view
+            }?.shown
+        }
+        var last: CGRect? = reachable()
+        for _ in 0..<40 {
+            try await settle()
+            let now: CGRect? = reachable()
+            if let now, now == last {
+                return now
+            }
+            last = now
+        }
+        return try XCTUnwrap(last, "no recipient takes the mouse")
+    }
+
     /// The frame of an element, from the top left of the window's content.
     ///
     /// - Parameters:
@@ -313,7 +338,7 @@ final class ComposeSmallWindowTests: XCTestCase {
         let model: ComposeModel = try await makeModel(to: Self.ten + Self.ten.map { "x" + $0 })
         let view: NSView = try await openForMouse(model)
         let window: NSWindow = try XCTUnwrap(view.window)
-        let chip: CGRect = try XCTUnwrap(views(RecipientMouseView.self, in: view).first { $0.shown.height > 20 }).shown
+        let chip: CGRect = try await restingChip(in: view)
         let count: Int = model.chips(in: .to).count
 
         /// Send a mouse event at a point from the top left.
@@ -332,7 +357,9 @@ final class ComposeSmallWindowTests: XCTestCase {
         let subject: CGRect = try XCTUnwrap(inputs(in: view).last).shown
         let edge: CGPoint = CGPoint(x: 300, y: subject.minY - 14)
         try send(.leftMouseDragged, edge)
-        try await Task.sleep(for: .seconds(1))
+        for _ in 0..<40 where model.recipientDrag?.target != .bcc {
+            try await settle()
+        }
         XCTAssertEqual(model.recipientDrag?.target, .bcc, "without moving the pointer")
         try send(.leftMouseDragged, CGPoint(x: 300, y: subject.midY))
         XCTAssertNil(model.recipientDrag?.target, "the subject is no place to drop")
